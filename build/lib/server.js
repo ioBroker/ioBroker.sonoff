@@ -423,7 +423,7 @@ class MQTTServer extends mqttBase_1.default {
         }
         if (this.server) {
             for (const id in this.clients) {
-                await this.adapter.setForeignStateAsync(`${this.adapter.namespace}.${this.clients[id].iobId}.alive`, false, true);
+                await this.setAlive(this.clients[id].iobId, false);
             }
             await this.adapter.setStateAsync('info.connection', '', true);
             // to release all resources

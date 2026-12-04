@@ -100,11 +100,7 @@ export default class MQTTBridge extends MQTTBase {
 
         if (this.mqttClient) {
             for (const id in this.clients) {
-                await this.adapter.setForeignStateAsync(
-                    `${this.adapter.namespace}.${this.clients[id].iobId}.alive`,
-                    false,
-                    true,
-                );
+                await this.setAlive(this.clients[id].iobId, false);
             }
             await this.adapter.setStateAsync('info.connection', '', true);
             await new Promise<void>(resolve => this.mqttClient!.end(false, {}, () => resolve()));

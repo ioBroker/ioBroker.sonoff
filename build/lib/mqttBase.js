@@ -906,6 +906,21 @@ class MQTTBase {
             type: 'state',
         };
         this.tasks.push({ id: stateObj._id, data: stateObj });
+        // The inverse of "alive": the type-detector and the visualizations read the reachability as UNREACH
+        const unreachObj = {
+            _id: `${id}.unreach`,
+            common: {
+                type: 'boolean',
+                role: 'indicator.maintenance.unreach',
+                read: true,
+                write: false,
+                name: `${client.id} unreachable`,
+            },
+            native: {},
+            type: 'state',
+        };
+        // the device is connected or sends right now, so it is reachable
+        this.tasks.push({ id: unreachObj._id, data: unreachObj, setState: true, setValue: false });
         // Any Tasmota command, also the ones without own data point, e.g. "POWER1 TOGGLE" (#277)
         const backlogObj = {
             _id: `${id}.${exports.BACKLOG}`,
@@ -985,7 +1000,17 @@ class MQTTBase {
         const idAlive = `${this.adapter.namespace}.${client.iobId}.alive`;
         const state = await this.adapter.getForeignStateAsync(idAlive);
         if (!state || state.val !== alive) {
-            await this.adapter.setForeignStateAsync(idAlive, alive, true);
+            await this.setAlive(client.iobId, alive);
+        }
+    }
+    /** Writes "alive" and its inverse "unreach" of a device */
+    async setAlive(iobId, alive) {
+        const id = `${this.adapter.namespace}.${iobId}`;
+        await this.adapter.setForeignStateAsync(`${id}.alive`, alive, true);
+        // After an update from an older version, "unreach" is created with the other objects of the device a
+        // moment later, and initialized there
+        if (await this.adapter.getForeignObjectAsync(`${id}.unreach`)) {
+            await this.adapter.setForeignStateAsync(`${id}.unreach`, !alive, true);
         }
     }
     addObject(typeKey, client, prefix, path) {

@@ -79,12 +79,14 @@ export class SonoffAdapter extends Adapter {
         // subscribe for all own variables
         this.subscribeStates('*');
 
-        // read all states and set alive to false
+        // read all states and set alive to false and its inverse unreach to true
         const states = await this.getStatesOfAsync('', '');
         if (states?.length) {
             for (const state of states) {
                 if (state._id.match(/\.alive$/)) {
                     await this.setForeignStateAsync(state._id, false, true);
+                } else if (state._id.match(/\.unreach$/) && state.common?.role === 'indicator.maintenance.unreach') {
+                    await this.setForeignStateAsync(state._id, true, true);
                 }
             }
         }

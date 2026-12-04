@@ -231,17 +231,28 @@ describe('MQTT bridge (external broker)', function () {
         await bridge.destroy();
     });
 
-    it('sets alive from the last will topic', async () => {
+    it('sets alive and its inverse unreach from the last will topic', async () => {
         const { adapter, bridge, send } = setup();
 
         await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_123456"}}');
+        // the role the type-detector takes as the reachability of a device (UNREACH)
+        assert.strictEqual(
+            adapter.objects['sonoff.0.DVES_123456.unreach']?.common.role,
+            'indicator.maintenance.unreach',
+        );
+        assert.strictEqual(adapter.states['sonoff.0.DVES_123456.unreach']?.val, false);
+
         await send('tele/kitchen/LWT', 'Offline');
         assert.strictEqual(adapter.states['sonoff.0.DVES_123456.alive']?.val, false);
+        assert.strictEqual(adapter.states['sonoff.0.DVES_123456.unreach']?.val, true);
 
         await send('tele/kitchen/LWT', 'Online');
         assert.strictEqual(adapter.states['sonoff.0.DVES_123456.alive']?.val, true);
+        assert.strictEqual(adapter.states['sonoff.0.DVES_123456.unreach']?.val, false);
 
         await bridge.destroy();
+        assert.strictEqual(adapter.states['sonoff.0.DVES_123456.alive']?.val, false);
+        assert.strictEqual(adapter.states['sonoff.0.DVES_123456.unreach']?.val, true);
     });
 
     it('maps commands to cmnd, also for nested full topics', async () => {

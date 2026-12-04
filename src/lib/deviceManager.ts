@@ -1478,9 +1478,9 @@ export default class SonoffDeviceManagement extends DeviceManagement<SonoffAdapt
      * its state. This is a manual, user-triggered fix for data points stuck in an outdated structure,
      * e.g. leftovers from before the "Create object tree" adapter option was changed.
      *
-     * `alive` is kept as well: it is not reported by the device but written by the adapter when the
-     * MQTT client connects (see `createClient` in `mqttBase.ts`), so a deleted `alive` would only come
-     * back the next time the device reconnects - which can take days for a device that is simply up.
+     * `alive` and its inverse `unreach` are kept as well: they are not reported by the device but written
+     * by the adapter when the MQTT client connects (see `createClient` in `mqttBase.ts`), so they would only
+     * come back the next time the device reconnects - which can take days for a device that is simply up.
      *
      * @param id device (channel) ID to recreate
      * @param _context unused - the destructive confirmation is handled declaratively by the action itself
@@ -1492,7 +1492,7 @@ export default class SonoffDeviceManagement extends DeviceManagement<SonoffAdapt
             if (!stateId.startsWith(prefix) || this.objects[stateId].type !== 'state') {
                 continue;
             }
-            if (stateId === `${prefix}alive`) {
+            if (stateId === `${prefix}alive` || stateId === `${prefix}unreach`) {
                 continue;
             }
             try {
