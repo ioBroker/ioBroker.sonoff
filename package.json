@@ -18,6 +18,7 @@
   "dependencies": {
     "@iobroker/adapter-core": "^3.4.3",
     "@iobroker/dm-utils": "^3.2.1",
+    "@iobroker/type-detector": "^6.2.0",
     "mqtt": "^5.16.1",
     "mqtt-connection": "^4.1.0"
   },
@@ -55,7 +56,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test:unit": "mocha test/bridge.js test/checkStates.js test/deviceManager.js test/firmware.js test/discovery.js test/usedResources.js test/server.js --exit",
+    "test:unit": "mocha test/bridge.js test/checkStates.js test/deviceManager.js test/expertFlags.js test/firmware.js test/discovery.js test/usedResources.js test/server.js --exit",
     "test:integration": "mocha test/integration.js --exit",
     "test:package": "mocha test/testPackageFiles.js --exit",
     "test": "npm run test:unit && npm run test:integration",

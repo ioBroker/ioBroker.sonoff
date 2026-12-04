@@ -17,6 +17,7 @@ const bridge_1 = __importDefault(require("./lib/bridge"));
 const checkStates_1 = require("./lib/checkStates");
 const deviceManager_1 = __importDefault(require("./lib/deviceManager"));
 const firmware_1 = require("./lib/firmware");
+const expertFlags_1 = require("./lib/expertFlags");
 /** How many shortened states are written into the log */
 const MAX_REPORTED_STATES = 20;
 /** How often the latest Tasmota release is read from GitHub */
@@ -24,6 +25,8 @@ const FIRMWARE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 class SonoffAdapter extends adapter_core_1.Adapter {
     server = null;
     deviceManagement = null;
+    /** Hides the states the type-detector does not use (`common.expert`) */
+    expertFlags = null;
     /** Stops watching the credential from the central storage */
     unsubscribeCredentials = null;
     constructor(options = {}) {
@@ -32,6 +35,7 @@ class SonoffAdapter extends adapter_core_1.Adapter {
             name: 'sonoff',
             ready: () => this.main(),
             unload: async (cb) => {
+                this.expertFlags?.stop();
                 if (this.unsubscribeCredentials) {
                     await this.unsubscribeCredentials().catch(() => { });
                     this.unsubscribeCredentials = null;
@@ -50,6 +54,8 @@ class SonoffAdapter extends adapter_core_1.Adapter {
                     return;
                 }
                 this.deviceManagement?.onObjectChange(id, obj);
+                // the device management subscribes to the objects of the instance
+                this.expertFlags?.onObjectChange(id, obj);
             },
             stateChange: (id, state) => {
                 this.log.debug(`stateChange ${id}: ${JSON.stringify(state)}`);
@@ -65,6 +71,9 @@ class SonoffAdapter extends adapter_core_1.Adapter {
     }
     async main() {
         this.deviceManagement = new deviceManager_1.default(this);
+        // the states of older versions; new and changed objects are checked from their objectChange on
+        this.expertFlags = new expertFlags_1.ExpertFlags(this);
+        this.expertFlags.schedule();
         // subscribe for all own variables
         this.subscribeStates('*');
         // read all states and set alive to false
