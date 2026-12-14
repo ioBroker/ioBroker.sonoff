@@ -69,6 +69,8 @@ const MAX_PENDING_MESSAGES = 100;
 export default class MQTTBridge extends MQTTBase {
     private mqttClient: ReturnType<typeof mqtt.connect> | null = null;
     private deviceNames: Record<string, DeviceName> = {};
+    /** Names from a less reliable source, used only if the device does not answer "Status 6" */
+    private candidateNames: Record<string, DeviceName> = {};
     private pendingMessages: Record<string, PendingMessage[]> = {};
     private pendingTimers: Record<string, ioBroker.Timeout | undefined> = {};
     private tasmotaTopics: Set<string> = new Set();
@@ -94,6 +96,7 @@ export default class MQTTBridge extends MQTTBase {
         }
         this.pendingTimers = {};
         this.pendingMessages = {};
+        this.candidateNames = {};
 
         // wait till the currently processed message is done
         await this.queue.catch(() => {});
@@ -304,8 +307,11 @@ export default class MQTTBridge extends MQTTBase {
         };
     }
 
-    /** Find the name of the device in the payload of a message */
-    private detectDeviceName(payload: Buffer): DeviceName | null {
+    /**
+     * Find the name of the device in the payload of a message.
+     * The topic must be the standard topic, e.g. tele/device/STATE
+     */
+    private detectDeviceName(topic: string, payload: Buffer): DeviceName | null {
         const text = payload.toString('utf8');
         if (!text.startsWith('{')) {
             return null;
@@ -318,19 +324,24 @@ export default class MQTTBridge extends MQTTBase {
         }
 
         // stat/device/STATUS6 = {"StatusMQT":{"MqttClient":"DVES_123456", ...}}
+        // Names with "%" are unresolved templates, e.g. the answer to the command "Hostname" is "%s-%04d"
+        const isValidName = (name: unknown): name is string =>
+            typeof name === 'string' && !!name && !name.includes('%');
+
         const mqttClient = data.StatusMQT?.MqttClient;
-        if (typeof mqttClient === 'string' && mqttClient) {
+        if (topic.startsWith('stat/') && isValidName(mqttClient)) {
             return { name: mqttClient, priority: NAME_PRIORITY.mqttClient };
         }
 
         // stat/device/STATUS5 = {"StatusNET":{"Hostname":"tasmota-1234", ...}}
         const netHostname = data.StatusNET?.Hostname;
-        if (typeof netHostname === 'string' && netHostname) {
+        if (/^stat\/.+\/STATUS5$/.test(topic) && isValidName(netHostname)) {
             return { name: netHostname, priority: NAME_PRIORITY.hostname };
         }
 
         // tele/device/STATE or tele/device/INFO2 = {..., "Hostname":"tasmota-1234", ...}
-        if (typeof data.Hostname === 'string' && data.Hostname) {
+        // The answer to a command in stat/device/RESULT is ignored
+        if (/^tele\/.+\/(STATE|INFO2)$/.test(topic) && isValidName(data.Hostname)) {
             return { name: data.Hostname, priority: NAME_PRIORITY.hostname };
         }
 
@@ -353,6 +364,10 @@ export default class MQTTBridge extends MQTTBase {
             // Texts for OFF and ON, e.g. a German firmware sends "AUS"/"AN"
             this.publishCommand(topicPrefix, 'StateText1', '');
             this.publishCommand(topicPrefix, 'StateText2', '');
+            // the device was named by its hostname or topic, the MQTT client ID can still come later
+            if ((this.deviceNames[topicPrefix]?.priority ?? NAME_PRIORITY.topic) < NAME_PRIORITY.mqttClient) {
+                this.publishCommand(topicPrefix, 'Status', '6');
+            }
         }
         return client;
     }
@@ -416,9 +431,24 @@ export default class MQTTBridge extends MQTTBase {
         await this.updateClients();
     }
 
-    /** Assign the detected name to a topic: create the device or rename an existing one */
-    private async applyDeviceName(topicPrefix: string, name: string, priority: number): Promise<void> {
+    /**
+     * Assign the detected name to a topic: create the device or rename an existing one.
+     * With `force` a name from a less reliable source is used without waiting for the MQTT client ID.
+     */
+    private async applyDeviceName(topicPrefix: string, name: string, priority: number, force?: boolean): Promise<void> {
         const current = this.deviceNames[topicPrefix];
+
+        if (priority >= NAME_PRIORITY.mqttClient) {
+            delete this.candidateNames[topicPrefix];
+        } else if (!current && !force && this.tasmotaTopics.has(topicPrefix)) {
+            // After a restart the hostname comes first (tele/.../STATE), but the device could be named
+            // by its MQTT client ID before. Wait for "Status 6", the message is buffered by the caller
+            const candidate = this.candidateNames[topicPrefix];
+            if (!candidate || priority >= candidate.priority) {
+                this.candidateNames[topicPrefix] = { name, priority };
+            }
+            return;
+        }
 
         if (current) {
             if (current.name === name) {
@@ -490,6 +520,15 @@ export default class MQTTBridge extends MQTTBase {
         if (this.deviceNames[topicPrefix]) {
             return;
         }
+        const candidate = this.candidateNames[topicPrefix];
+        if (candidate) {
+            delete this.candidateNames[topicPrefix];
+            this.adapter.log.debug(
+                `No MQTT client ID received for "${topicPrefix}" within ${NAME_TIMEOUT_MS / 1000}s, using the hostname "${candidate.name}" as device name`,
+            );
+            await this.applyDeviceName(topicPrefix, candidate.name, candidate.priority, true);
+            return;
+        }
         this.adapter.log.debug(
             `No device name received for "${topicPrefix}" within ${NAME_TIMEOUT_MS / 1000}s, using the topic as device name`,
         );
@@ -538,7 +577,7 @@ export default class MQTTBridge extends MQTTBase {
         topic = info.standardTopic;
 
         // The name of the device can be part of this message
-        const detected = this.detectDeviceName(payload);
+        const detected = this.detectDeviceName(topic, payload);
         if (detected) {
             await this.applyDeviceName(topicPrefix, detected.name, detected.priority);
         } else if (!this.deviceNames[topicPrefix] && !this.tasmotaTopics.has(topicPrefix)) {
