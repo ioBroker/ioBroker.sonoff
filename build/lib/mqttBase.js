@@ -192,6 +192,7 @@ function toPaddedHexString(num, len) {
 }
 class MQTTBase {
     clients = {};
+    clientsUpdate = Promise.resolve();
     tasks = [];
     taskCallbacks = [];
     mappingClients = {};
@@ -943,11 +944,20 @@ class MQTTBase {
             typeof callback === 'function' && callback();
         }
     }
-    async updateClients() {
+    updateClients() {
+        // Connections can change while database writes are pending. Serialize complete updates so that
+        // an older client list cannot overwrite a newer one with false reachability or info.connection.
+        const update = this.clientsUpdate.then(() => this.writeClients());
+        this.clientsUpdate = update.catch(() => {
+            // The caller receives the error, but a failed update must not block later updates.
+        });
+        return update;
+    }
+    async writeClients() {
         const clientIds = [];
         const clientNames = [];
         if (this.clients) {
-            for (const id in this.clients) {
+            for (const [id, client] of Object.entries(this.clients)) {
                 const oid = `info.clients.${id.replace(/[.\s]+/g, '_').replace(exports.FORBIDDEN_CHARS, '_')}`;
                 clientIds.push(oid);
                 clientNames.push(id);
@@ -963,17 +973,16 @@ class MQTTBase {
                             write: false,
                         },
                         native: {
-                            ip: this.clients[id].stream.remoteAddress,
-                            port: this.clients[id].stream.remotePort,
+                            ip: client.stream.remoteAddress,
+                            port: client.stream.remotePort,
                         },
                     });
                 }
                 else {
-                    if (this.clients[id] &&
-                        (clientObj.native.port !== this.clients[id].stream.remotePort ||
-                            clientObj.native.ip !== this.clients[id].stream.remoteAddress)) {
-                        clientObj.native.port = this.clients[id].stream.remotePort;
-                        clientObj.native.ip = this.clients[id].stream.remoteAddress;
+                    if (clientObj.native.port !== client.stream.remotePort ||
+                        clientObj.native.ip !== client.stream.remoteAddress) {
+                        clientObj.native.port = client.stream.remotePort;
+                        clientObj.native.ip = client.stream.remoteAddress;
                         await this.adapter.setObjectAsync(clientObj._id, clientObj);
                     }
                 }

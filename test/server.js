@@ -14,6 +14,115 @@ const forge = require('node-forge');
 const mqttConnection = require('mqtt-connection');
 const { createAdapter, delay } = require('./lib/mqttMock');
 const MQTTServer = require('../build/lib/server').default;
+const MQTTBase = require('../build/lib/mqttBase').default;
+
+describe('MQTT client reachability list', function () {
+    this.timeout(5000);
+
+    function deferred() {
+        let resolve;
+        const promise = new Promise(done => (resolve = done));
+        return { promise, resolve };
+    }
+
+    function client(id, port = 12345) {
+        return { id, stream: { remoteAddress: '127.0.0.1', remotePort: port } };
+    }
+
+    it('keeps all clients online when many devices connect during an earlier update', async () => {
+        const adapter = createAdapter({ defaultQoS: 0 });
+        const broker = new MQTTBase(adapter);
+        const entered = deferred();
+        const resume = deferred();
+        const getStates = adapter.getStatesAsync;
+        let first = true;
+        adapter.getStatesAsync = async pattern => {
+            if (first) {
+                first = false;
+                entered.resolve();
+                await resume.promise;
+            }
+            return getStates(pattern);
+        };
+
+        broker.clients.PC = client('PC');
+        const updates = [broker.updateClients()];
+        await entered.promise;
+        const names = ['PC'];
+        for (let i = 0; i < 25; i++) {
+            const name = `device_${i}`;
+            names.push(name);
+            broker.clients[name] = client(name, 12346 + i);
+            updates.push(broker.updateClients());
+        }
+        // Let overlapping updates finish before the oldest one resumes. No wall-clock delays.
+        await new Promise(setImmediate);
+        resume.resolve();
+        await Promise.all(updates);
+
+        for (const name of names) {
+            assert.strictEqual(adapter.states[`sonoff.0.info.clients.${name}`].val, true, name);
+        }
+        assert.strictEqual(adapter.states['sonoff.0.info.connection'].val, names.join(','));
+    });
+
+    it('handles a client disconnecting while its object is being read', async () => {
+        const adapter = createAdapter({ defaultQoS: 0 });
+        const broker = new MQTTBase(adapter);
+        const entered = deferred();
+        const resume = deferred();
+        const getObject = adapter.getObjectAsync;
+        let first = true;
+        adapter.getObjectAsync = async id => {
+            if (first) {
+                first = false;
+                entered.resolve();
+                await resume.promise;
+            }
+            return getObject(id);
+        };
+
+        broker.clients.NAS = client('NAS');
+        const connecting = broker.updateClients();
+        await entered.promise;
+        delete broker.clients.NAS;
+        const disconnecting = broker.updateClients();
+        await new Promise(setImmediate);
+        resume.resolve();
+        await Promise.all([connecting, disconnecting]);
+
+        assert.strictEqual(adapter.states['sonoff.0.info.clients.NAS'].val, false);
+        assert.strictEqual(adapter.states['sonoff.0.info.connection'].val, '');
+    });
+
+    it('reports a database error to its caller and still processes the next queued update', async () => {
+        const adapter = createAdapter({ defaultQoS: 0 });
+        const broker = new MQTTBase(adapter);
+        const entered = deferred();
+        const resume = deferred();
+        const getObject = adapter.getObjectAsync;
+        let first = true;
+        adapter.getObjectAsync = async id => {
+            if (first) {
+                first = false;
+                entered.resolve();
+                await resume.promise;
+                throw new Error('Database temporarily unavailable');
+            }
+            return getObject(id);
+        };
+
+        broker.clients.NAS = client('NAS');
+        const failed = assert.rejects(broker.updateClients(), /Database temporarily unavailable/);
+        await entered.promise;
+        const retry = broker.updateClients();
+        resume.resolve();
+        await Promise.all([failed, retry]);
+
+        assert.strictEqual(adapter.states['sonoff.0.info.clients.NAS'].val, true);
+        assert.strictEqual(adapter.states['sonoff.0.info.connection'].val, 'NAS');
+    });
+});
 
 async function getFreePort() {
     const server = net.createServer();

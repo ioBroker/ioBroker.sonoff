@@ -237,6 +237,7 @@ export interface Task {
 
 export default abstract class MQTTBase {
     protected readonly clients: { [key: string]: MQTTClient } = {};
+    private clientsUpdate: Promise<void> = Promise.resolve();
     protected readonly tasks: Task[] = [];
     protected taskCallbacks: (() => void)[] = [];
     protected mappingClients: { [iobId: string]: string } = {};
@@ -1119,11 +1120,21 @@ export default abstract class MQTTBase {
         }
     }
 
-    protected async updateClients(): Promise<void> {
+    protected updateClients(): Promise<void> {
+        // Connections can change while database writes are pending. Serialize complete updates so that
+        // an older client list cannot overwrite a newer one with false reachability or info.connection.
+        const update = this.clientsUpdate.then(() => this.writeClients());
+        this.clientsUpdate = update.catch(() => {
+            // The caller receives the error, but a failed update must not block later updates.
+        });
+        return update;
+    }
+
+    private async writeClients(): Promise<void> {
         const clientIds = [];
         const clientNames = [];
         if (this.clients) {
-            for (const id in this.clients) {
+            for (const [id, client] of Object.entries(this.clients)) {
                 const oid = `info.clients.${id.replace(/[.\s]+/g, '_').replace(FORBIDDEN_CHARS, '_')}`;
                 clientIds.push(oid);
                 clientNames.push(id);
@@ -1139,18 +1150,17 @@ export default abstract class MQTTBase {
                             write: false,
                         },
                         native: {
-                            ip: this.clients[id].stream.remoteAddress,
-                            port: this.clients[id].stream.remotePort,
+                            ip: client.stream.remoteAddress,
+                            port: client.stream.remotePort,
                         },
                     });
                 } else {
                     if (
-                        this.clients[id] &&
-                        (clientObj.native.port !== this.clients[id].stream.remotePort ||
-                            clientObj.native.ip !== this.clients[id].stream.remoteAddress)
+                        clientObj.native.port !== client.stream.remotePort ||
+                        clientObj.native.ip !== client.stream.remoteAddress
                     ) {
-                        clientObj.native.port = this.clients[id].stream.remotePort;
-                        clientObj.native.ip = this.clients[id].stream.remoteAddress;
+                        clientObj.native.port = client.stream.remotePort;
+                        clientObj.native.ip = client.stream.remoteAddress;
                         await this.adapter.setObjectAsync(clientObj._id, clientObj);
                     }
                 }
