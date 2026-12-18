@@ -228,6 +228,7 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 -->
 ## Changelog
 ### **WORK IN PROGRESS**
+* (@GermanBluefox) Fixed OpenBeken: writing led_* states now sends cmnd/<device>/led_xxx instead of setting channel 0 (#648)
 * (@Gaspode69) Prevented overlapping client-list updates from reporting connected devices as unreachable after many devices reconnect at once
 * (@GermanBluefox) Every state the type-detector does not use for a device (e.g. `alive`, `Backlog`, `Wifi_SSId`, `INFO.*`, `info.connection`) gets `common.expert`, so admin shows it only in expert mode. The states of existing installations are updated at start, new and changed ones as they come
 * (@GermanBluefox) Added state `unreach` to every device, the inverse of `alive`, so that visualizations and voice assistants show when a device is not reachable
