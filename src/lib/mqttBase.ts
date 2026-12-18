@@ -1631,7 +1631,8 @@ export default abstract class MQTTBase {
 
         const parts = packet.topic.split('/');
 
-        client._fallBackName ||= parts[1];
+        // Tasmota: <prefix>/<topic>/... (tele/kitchen/STATE), OpenBeken: <topic>/... (kitchen/connected), #647
+        client._fallBackName ||= ['tele', 'stat', 'cmnd'].includes(parts[0]) ? parts[1] : parts[0];
 
         let stateId = parts.pop() || '';
 
