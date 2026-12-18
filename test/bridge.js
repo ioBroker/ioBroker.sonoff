@@ -78,6 +78,70 @@ describe('MQTT bridge (external broker)', function () {
         await bridge.destroy();
     });
 
+    // https://github.com/ioBroker/ioBroker.sonoff/issues/653
+    it('does not rename a device by its hostname after a restart', async () => {
+        const { adapter, bridge, client, send } = setup();
+        // created before the restart with the MQTT client ID, which is equal to the topic
+        adapter.objects['sonoff.0.Steckdose_LTE-Modem'] = {
+            _id: 'sonoff.0.Steckdose_LTE-Modem',
+            type: 'channel',
+            common: { name: 'Steckdose_LTE-Modem' },
+            native: {},
+        };
+        const infos = [];
+        adapter.log.info = text => infos.push(text);
+
+        await send(
+            'tele/Steckdose_LTE-Modem/STATE',
+            '{"Time":"2026-12-14T03:23:58","Hostname":"Steckdose-LTE-Modem-3475","POWER":"ON"}',
+        );
+        assert.ok(
+            client.published.find(p => p.topic === 'cmnd/Steckdose_LTE-Modem/Status' && p.payload === '6'),
+            'the device must be asked for its MQTT client ID',
+        );
+        assert.ok(!adapter.objects['sonoff.0.Steckdose-LTE-Modem-3475'], 'the hostname must not be used yet');
+
+        await send('stat/Steckdose_LTE-Modem/STATUS6', '{"StatusMQT":{"MqttClient":"Steckdose_LTE-Modem"}}');
+        assert.ok(!adapter.objects['sonoff.0.Steckdose-LTE-Modem-3475'], 'the device must not be renamed');
+        assert.strictEqual(adapter.states['sonoff.0.Steckdose_LTE-Modem.POWER']?.val, true);
+        assert.ok(!infos.find(text => text.startsWith('Renaming device')), infos.join('\n'));
+
+        await send(
+            'tele/Steckdose_LTE-Modem/STATE',
+            '{"Time":"2026-12-14T03:28:58","Hostname":"Steckdose-LTE-Modem-3475","POWER":"OFF"}',
+        );
+        assert.ok(!adapter.objects['sonoff.0.Steckdose-LTE-Modem-3475'], 'the device must not be renamed later');
+
+        await bridge.destroy();
+    });
+
+    it('ignores the hostname from stat/RESULT and unresolved templates', async () => {
+        const { adapter, bridge, send } = setup();
+
+        await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"kitchen"}}');
+        await send('stat/kitchen/RESULT', '{"Hostname":"%s-%04d"}');
+        await send('stat/kitchen/RESULT', '{"Hostname":"tasmota-kitchen"}');
+        assert.ok(adapter.objects['sonoff.0.kitchen'], 'the device must keep its name');
+        assert.ok(!adapter.objects['sonoff.0.%s-%04d'] && !adapter.objects['sonoff.0._s-_04d']);
+        assert.ok(!adapter.objects['sonoff.0.tasmota-kitchen']);
+
+        await bridge.destroy();
+    });
+
+    it('uses the hostname if the device does not send its MQTT client ID', async () => {
+        const { adapter, bridge, send } = setup();
+
+        await send('tele/kitchen/STATE', '{"Time":"2026-12-14T10:00:00","Hostname":"tasmota-kitchen","POWER":"ON"}');
+        assert.ok(!adapter.objects['sonoff.0.tasmota-kitchen'], 'nothing may be created before the timeout');
+
+        // do not wait 30 seconds for the timer
+        await bridge.fallbackToTopicPrefix('kitchen');
+        await delay(50);
+        assert.strictEqual(adapter.states['sonoff.0.tasmota-kitchen.POWER']?.val, true);
+
+        await bridge.destroy();
+    });
+
     it('requests and stores the device information', async () => {
         const { adapter, bridge, client, send } = setup();
 
