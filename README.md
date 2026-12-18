@@ -228,6 +228,7 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 -->
 ## Changelog
 ### **WORK IN PROGRESS**
+* (@GermanBluefox) Decimal `Color` values (OpenBeken, Tasmota SetOption17) are accepted; `Hue`/`Saturation` are sent as `HSBColor1`/`HSBColor2` and do not change the brightness anymore (#649)
 * (@GermanBluefox) Fixed OpenBeken: writing led_* states now sends cmnd/<device>/led_xxx instead of setting channel 0 (#648)
 * (@GermanBluefox) Fixed: commands of OpenBeken devices without mapping were sent to `cmnd/connected/...` instead of `cmnd/<device>/...` (#647)
 * (@Gaspode69) Prevented overlapping client-list updates from reporting connected devices as unreachable after many devices reconnect at once
