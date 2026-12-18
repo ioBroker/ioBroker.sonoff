@@ -531,6 +531,38 @@ tests.integration(path.join(__dirname, '..'), {
                 }
             });
 
+            // https://github.com/ioBroker/ioBroker.sonoff/issues/648
+            it('Should send OpenBeken led_* commands to cmnd/<device>/led_xxx', async function() {
+                this.timeout(5000);
+
+                await new Promise((resolve, reject) => {
+                    mqttClientEmitter.publish('obk_lamp1/led_dimmer/get', '40', (err) => {
+                        if (err) return reject(err);
+                        resolve();
+                    });
+                });
+                await new Promise(resolve => setTimeout(resolve, 500));
+
+                lastReceivedTopic1 = null;
+                lastReceivedMessage1 = null;
+                lastReceivedTopic2 = null;
+                lastReceivedMessage2 = null;
+
+                await harness.states.setStateAsync('sonoff.0.Emitter_1.led_dimmer', 50, false);
+
+                await new Promise(resolve => setTimeout(resolve, 1500));
+
+                const receivedTopic = lastReceivedTopic1 || lastReceivedTopic2;
+                const receivedMessage = lastReceivedMessage1 || lastReceivedMessage2;
+
+                if (receivedTopic !== 'cmnd/obk_lamp1/led_dimmer') {
+                    throw new Error(`Expected topic 'cmnd/obk_lamp1/led_dimmer', but received '${receivedTopic}'`);
+                }
+                if (receivedMessage !== '50') {
+                    throw new Error(`Expected message '50', but received '${receivedMessage}'`);
+                }
+            });
+
             it('Should have correct role for ENERGY.Power object', async function() {
                 const obj = await harness.objects.getObjectAsync('sonoff.0.Emitter_1.ENERGY.Power');
                 if (!obj) {
