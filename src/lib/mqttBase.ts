@@ -95,21 +95,19 @@ function toPaddedHexString(num: number, len: number): string {
 
 /**
  * Normalize a color value to hex without "#".
- * Accepts hex ("#ff0000", "ff000000") and decimal ("255,0,0", "#255,0,0,10,20") values.
- * Invalid values are returned unchanged.
+ * Decimal values ("255,0,0", "#255,0,0,10,20") are converted to hex.
+ * All other values are returned without "#" and keep their case: Tasmota reports "FF0000",
+ * and the state must stay "#FF0000".
  */
 export function normalizeColor(val: string): string {
     const str = val.trim().replace(/^#/, '');
-    if (/^([0-9a-fA-F]{6}|[0-9a-fA-F]{8}|[0-9a-fA-F]{10})$/.test(str)) {
-        return str.toLowerCase();
-    }
     if (/^\d+(\s*,\s*\d+){2,4}$/.test(str)) {
         return str
             .split(',')
             .map(c => toPaddedHexString(Math.max(0, Math.min(255, parseInt(c, 10))), 2))
             .join('');
     }
-    return val;
+    return str;
 }
 
 export interface MQTTPacket {

@@ -706,9 +706,12 @@ describe('MQTT bridge (external broker)', function () {
         assert.strictEqual(normalizeColor('#255,0,0'), 'ff0000');
         assert.strictEqual(normalizeColor('0,3,0'), '000300');
         assert.strictEqual(normalizeColor('255,0,0,10,20'), 'ff00000a14');
-        assert.strictEqual(normalizeColor('#FF0000'), 'ff0000');
+        // hex values keep their case, Tasmota reports "FF0000"
+        assert.strictEqual(normalizeColor('#FF0000'), 'FF0000');
+        assert.strictEqual(normalizeColor('FF00000000'), 'FF00000000');
         assert.strictEqual(normalizeColor('ff000000'), 'ff000000');
         assert.strictEqual(normalizeColor('300,0,0'), 'ff0000');
         assert.strictEqual(normalizeColor('invalid'), 'invalid');
+        assert.strictEqual(normalizeColor('#invalid'), 'invalid');
     });
 });
