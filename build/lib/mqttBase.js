@@ -38,6 +38,7 @@ exports.escapeControlChars = escapeControlChars;
 exports.compileTopicPatterns = compileTopicPatterns;
 exports.detectValueType = detectValueType;
 exports.convertValue = convertValue;
+exports.normalizeColor = normalizeColor;
 const datapoints_1 = __importStar(require("./datapoints"));
 const onOff_1 = require("./onOff");
 const hueCalc = true;
@@ -107,77 +108,6 @@ function convertValue(val, type, stateTexts) {
     }
     return val;
 }
-/*
- * HSV to RGB color conversion
- *
- * H runs from 0 to 360 degrees
- * S and V run from 0 to 100
- *
- * Ported from the excellent java algorithm by Eugene Vishnevsky at:
- * http://www.cs.rit.edu/~ncs/color/t_convert.html
- */
-function hsvToRgb(h, s, v) {
-    let r;
-    let g;
-    let b;
-    // Make sure our arguments stay in-range
-    h = Math.max(0, Math.min(360, h));
-    s = Math.max(0, Math.min(100, s));
-    v = Math.max(0, Math.min(100, v));
-    // We accept saturation and value arguments from 0 to 100 because that's
-    // how Photoshop represents those values. Internally, however, the
-    // saturation and value are calculated from a range of 0 to 1. We make
-    // That conversion here.
-    s /= 100;
-    v /= 100;
-    if (s === 0) {
-        // Achromatic (grey)
-        r = g = b = v;
-        return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
-    }
-    h /= 60; // sector 0 to 5
-    const i = Math.floor(h);
-    const f = h - i; // factorial part of h
-    const p = v * (1 - s);
-    const q = v * (1 - s * f);
-    const t = v * (1 - s * (1 - f));
-    switch (i) {
-        case 0:
-            r = v;
-            g = t;
-            b = p;
-            break;
-        case 1:
-            r = q;
-            g = v;
-            b = p;
-            break;
-        case 2:
-            r = p;
-            g = v;
-            b = t;
-            break;
-        case 3:
-            r = p;
-            g = q;
-            b = v;
-            break;
-        case 4:
-            r = t;
-            g = p;
-            b = v;
-            break;
-        default: // case 5:
-            r = v;
-            g = p;
-            b = q;
-    }
-    return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
-}
-function componentToHex(c) {
-    const hex = c.toString(16);
-    return hex.length === 1 ? `0${hex}` : hex;
-}
 function toPaddedHexString(num, len) {
     if (len === 2) {
         if (num > 255) {
@@ -189,6 +119,22 @@ function toPaddedHexString(num, len) {
         return str;
     }
     return '0'.repeat(len - str.length) + str;
+}
+/**
+ * Normalize a color value to hex without "#".
+ * Decimal values ("255,0,0", "#255,0,0,10,20") are converted to hex.
+ * All other values are returned without "#" and keep their case: Tasmota reports "FF0000",
+ * and the state must stay "#FF0000".
+ */
+function normalizeColor(val) {
+    const str = val.trim().replace(/^#/, '');
+    if (/^\d+(\s*,\s*\d+){2,4}$/.test(str)) {
+        return str
+            .split(',')
+            .map(c => toPaddedHexString(Math.max(0, Math.min(255, parseInt(c, 10))), 2))
+            .join('');
+    }
+    return str;
 }
 class MQTTBase {
     clients = {};
@@ -391,25 +337,26 @@ class MQTTBase {
             }
             else {
                 const role = obj.common.role;
+                const val = `#${normalizeColor(state.val)}`;
                 let color;
                 if (role === 'level.color.rgbww') {
                     // rgbww
-                    if (state.val.toUpperCase() === '#FFFFFF') {
+                    if (val.toUpperCase() === '#FFFFFF') {
                         // transform white to WW
                         //color='000000FF';
-                        color = `${state.val.substring(1)}00`;
+                        color = `${val.substring(1)}00`;
                     }
                     else {
                         // strip # char and add ww
-                        color = `${state.val.substring(1)}00`;
+                        color = `${val.substring(1)}00`;
                     }
                 }
                 else if (role === 'level.color.rgbcwww') {
-                    color = `${state.val.substring(1)}0000`;
+                    color = `${val.substring(1)}0000`;
                 }
                 else {
                     // rgb, strip # char
-                    color = state.val.substring(1);
+                    color = val.substring(1);
                 }
                 this.setColor(channelId, color);
                 // set rgb too
@@ -435,7 +382,7 @@ class MQTTBase {
                 await this.adapter.setStateAsync(idAlive, '#000000', false);
                 return;
             }
-            const color = _state.val?.toString().substring(1) || '000000';
+            const color = normalizeColor(_state.val?.toString() || '') || '000000';
             // replace red component
             const out = red + color.substring(2, 10);
             await this.adapter.setStateAsync(idAlive, `#${out}`, false);
@@ -453,7 +400,7 @@ class MQTTBase {
                 await this.adapter.setStateAsync(idAlive, '#000000', false);
                 return;
             }
-            const color = _state.val?.toString().substring(1) || '000000';
+            const color = normalizeColor(_state.val?.toString() || '') || '000000';
             // replace green component
             const out = color.substring(0, 2) + green + color.substring(4, 10);
             await this.adapter.setStateAsync(idAlive, `#${out}`, false);
@@ -472,7 +419,7 @@ class MQTTBase {
                 await this.adapter.setStateAsync(idAlive, '#000000', false);
                 return;
             }
-            const color = _state.val?.toString().substring(1) || '000000';
+            const color = normalizeColor(_state.val?.toString() || '') || '000000';
             // replace blue component
             const out = color.substring(0, 4) + blue + color.substring(6, 10);
             await this.adapter.setStateAsync(idAlive, `#${out}`, false);
@@ -489,7 +436,7 @@ class MQTTBase {
                 await this.adapter.setStateAsync(idAlive, '#000000', false);
                 return;
             }
-            const color = _state.val.substring(1);
+            const color = normalizeColor(_state.val);
             let rgb = '000000';
             if (rgbpow) {
                 rgb = 'FFFFFF';
@@ -516,65 +463,15 @@ class MQTTBase {
             return;
         }
         if (hueCalc && stateId?.match(/Hue\d?/)) {
-            // calc hue + saturation params to rgb
-            let hue = state.val;
-            if (hue > 359) {
-                hue = 359;
-            }
-            // recalc color by hue
-            const idAlive = `${deviceDesc}.Dimmer`;
-            const _state = await this.adapter.getForeignStateAsync(idAlive);
-            if (!_state) {
-                const dim = 100;
-                await this.adapter.setStateAsync(idAlive, dim, true);
-            }
-            else {
-                const dim = _state.val;
-                const idAlive = `${deviceDesc}.Saturation`;
-                const __state = await this.adapter.getForeignStateAsync(idAlive);
-                if (!__state) {
-                    const sat = 100;
-                    await this.adapter.setStateAsync(idAlive, sat, true);
-                }
-                else {
-                    const sat = __state.val;
-                    const rgb = hsvToRgb(hue, sat, dim);
-                    const hexVal = componentToHex(rgb[0]) + componentToHex(rgb[1]) + componentToHex(rgb[2]);
-                    const idAlive = `${deviceDesc}.Color`;
-                    await this.adapter.setStateAsync(idAlive, `#${hexVal}`, false);
-                }
-            }
+            // send hue only, the device keeps saturation and brightness and reports Color/Hue back
+            const hue = Math.max(0, Math.min(359, Math.round(Number(state.val) || 0)));
+            this.setStateImmediate(channelId, 'HSBColor1', hue);
             return;
         }
         if (hueCalc && stateId?.match(/Saturation\d?/)) {
-            let sat = state.val;
-            if (sat > 100) {
-                sat = 100;
-            }
-            // recalc color by saturation
-            const idAlive = `${deviceDesc}.Dimmer`;
-            const _state = await this.adapter.getForeignStateAsync(idAlive);
-            if (!_state) {
-                const dim = 100;
-                await this.adapter.setStateAsync(idAlive, dim, true);
-                // this.adapter.log.warn('ill state Dimmer');
-            }
-            else {
-                const dim = _state.val;
-                const idAlive = `${deviceDesc}.Hue`;
-                const __state = await this.adapter.getForeignStateAsync(idAlive);
-                if (!__state) {
-                    const hue = 100;
-                    await this.adapter.setStateAsync(idAlive, hue, true);
-                }
-                else {
-                    const hue = __state.val;
-                    const rgb = hsvToRgb(hue, sat, dim);
-                    const hexVal = componentToHex(rgb[0]) + componentToHex(rgb[1]) + componentToHex(rgb[2]);
-                    const idAlive = `${deviceDesc}.Color`;
-                    await this.adapter.setStateAsync(idAlive, `#${hexVal}`, false);
-                }
-            }
+            // send saturation only, the device keeps hue and brightness and reports Color/Saturation back
+            const sat = Math.max(0, Math.min(100, Math.round(Number(state.val) || 0)));
+            this.setStateImmediate(channelId, 'HSBColor2', sat);
             return;
         }
         // get color attributes to check other ledstripe vars
@@ -603,7 +500,7 @@ class MQTTBase {
                     this.adapter.log.warn('ill state color');
                     return;
                 }
-                const color = _state.val?.toString().substring(1) || '000000';
+                const color = normalizeColor(_state.val?.toString() || '') || '000000';
                 let ww = '00';
                 if (wwpow) {
                     ww = 'FF';
@@ -634,7 +531,7 @@ class MQTTBase {
                     this.adapter.log.warn('ill state color');
                     return;
                 }
-                const color = _state.val?.toString().substring(1) || '000000';
+                const color = normalizeColor(_state.val?.toString() || '') || '000000';
                 let cw = '00';
                 if (cwpow) {
                     cw = 'FF';
@@ -668,7 +565,7 @@ class MQTTBase {
                     await this.adapter.setStateAsync(idAlive, '#000000', false);
                     return;
                 }
-                const color = _state.val?.toString().substring(1) || '000000';
+                const color = normalizeColor(_state.val?.toString() || '') || '000000';
                 // replace ww component
                 const out = color.substring(0, wwindex) + ww;
                 this.setColor(channelId, out);
@@ -683,7 +580,7 @@ class MQTTBase {
                     await this.adapter.setStateAsync(idAlive, '#000000', false);
                     return;
                 }
-                const color = _state.val?.toString().substring(1) || '000000';
+                const color = normalizeColor(_state.val?.toString() || '') || '000000';
                 // replace cw component
                 const out = color.substring(0, 6) + cw + color.substring(8, 10);
                 this.setColor(channelId, out);
@@ -1164,6 +1061,8 @@ class MQTTBase {
                 if (attr === 'Color') {
                     // read vars
                     allowReadColors = this.cachedReadColors[ledModeReadColorsID]; // allow for color read from MQTT (default off)
+                    // OpenBeken and Tasmota with SetOption17 1 report the color as decimal "r,g,b[,c[,w]]"
+                    data[attr] = normalizeColor(String(data[attr]));
                     // if ledFlags bit 2, read color from tasmota, else ignore
                     if (data[attr].length === 10) {
                         obj.data.common.role = 'level.color.rgbcwww'; // RGB + cold white + white???
@@ -1577,8 +1476,12 @@ class MQTTBase {
                     }
                     // Store topic mapping for state changes
                     let mappedTopic = packet.topic;
-                    if (mappedTopic.endsWith('/get')) {
-                        // OpenBeken: devicename/led_enableAll/get -> devicename/led_enableAll/set
+                    if (mappedTopic.endsWith('/get') && stateId.startsWith('led_')) {
+                        // OpenBeken: devicename/led_enableAll/get -> cmnd/devicename/led_enableAll
+                        // (<device>/<x>/set is only handled for numeric channels by OpenBeken)
+                        mappedTopic = `cmnd/${parts.join('/')}/${stateId}`;
+                    }
+                    else if (mappedTopic.endsWith('/get')) {
                         mappedTopic = mappedTopic.replace(/\/get$/, '/set');
                     }
                     else if (parts[0] === 'stat' || parts[0] === 'tele') {
@@ -1588,8 +1491,8 @@ class MQTTBase {
                         mappedTopic = mappedTopic.replace(/^\w+\//, 'cmnd/').replace(/\/[^/]+$/, `/${stateId}`);
                     }
                     else if (stateId.startsWith('led_')) {
-                        // OpenBeken without suffix: devicename/led_enableAll -> devicename/led_enableAll/set
-                        mappedTopic = `${packet.topic}/set`;
+                        // OpenBeken without suffix: devicename/led_enableAll -> cmnd/devicename/led_enableAll
+                        mappedTopic = `cmnd/${packet.topic}`;
                     }
                     client._map[stateId] = mappedTopic;
                 });

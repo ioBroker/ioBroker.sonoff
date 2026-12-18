@@ -64,6 +64,8 @@ const MAX_PENDING_MESSAGES = 100;
 class MQTTBridge extends mqttBase_1.default {
     mqttClient = null;
     deviceNames = {};
+    /** Names from a less reliable source, used only if the device does not answer "Status 6" */
+    candidateNames = {};
     pendingMessages = {};
     pendingTimers = {};
     tasmotaTopics = new Set();
@@ -85,6 +87,7 @@ class MQTTBridge extends mqttBase_1.default {
         }
         this.pendingTimers = {};
         this.pendingMessages = {};
+        this.candidateNames = {};
         // wait till the currently processed message is done
         await this.queue.catch(() => { });
         if (this.mqttClient) {
@@ -262,8 +265,11 @@ class MQTTBridge extends mqttBase_1.default {
             messageId: 0,
         };
     }
-    /** Find the name of the device in the payload of a message */
-    detectDeviceName(payload) {
+    /**
+     * Find the name of the device in the payload of a message.
+     * The topic must be the standard topic, e.g. tele/device/STATE
+     */
+    detectDeviceName(topic, payload) {
         const text = payload.toString('utf8');
         if (!text.startsWith('{')) {
             return null;
@@ -276,17 +282,20 @@ class MQTTBridge extends mqttBase_1.default {
             return null;
         }
         // stat/device/STATUS6 = {"StatusMQT":{"MqttClient":"DVES_123456", ...}}
+        // Names with "%" are unresolved templates, e.g. the answer to the command "Hostname" is "%s-%04d"
+        const isValidName = (name) => typeof name === 'string' && !!name && !name.includes('%');
         const mqttClient = data.StatusMQT?.MqttClient;
-        if (typeof mqttClient === 'string' && mqttClient) {
+        if (topic.startsWith('stat/') && isValidName(mqttClient)) {
             return { name: mqttClient, priority: NAME_PRIORITY.mqttClient };
         }
         // stat/device/STATUS5 = {"StatusNET":{"Hostname":"tasmota-1234", ...}}
         const netHostname = data.StatusNET?.Hostname;
-        if (typeof netHostname === 'string' && netHostname) {
+        if (/^stat\/.+\/STATUS5$/.test(topic) && isValidName(netHostname)) {
             return { name: netHostname, priority: NAME_PRIORITY.hostname };
         }
         // tele/device/STATE or tele/device/INFO2 = {..., "Hostname":"tasmota-1234", ...}
-        if (typeof data.Hostname === 'string' && data.Hostname) {
+        // The answer to a command in stat/device/RESULT is ignored
+        if (/^tele\/.+\/(STATE|INFO2)$/.test(topic) && isValidName(data.Hostname)) {
             return { name: data.Hostname, priority: NAME_PRIORITY.hostname };
         }
         return null;
@@ -306,6 +315,10 @@ class MQTTBridge extends mqttBase_1.default {
             // Texts for OFF and ON, e.g. a German firmware sends "AUS"/"AN"
             this.publishCommand(topicPrefix, 'StateText1', '');
             this.publishCommand(topicPrefix, 'StateText2', '');
+            // the device was named by its hostname or topic, the MQTT client ID can still come later
+            if ((this.deviceNames[topicPrefix]?.priority ?? NAME_PRIORITY.topic) < NAME_PRIORITY.mqttClient) {
+                this.publishCommand(topicPrefix, 'Status', '6');
+            }
         }
         return client;
     }
@@ -358,9 +371,24 @@ class MQTTBridge extends mqttBase_1.default {
         await this.adapter.delForeignObjectAsync(oldPrefix);
         await this.updateClients();
     }
-    /** Assign the detected name to a topic: create the device or rename an existing one */
-    async applyDeviceName(topicPrefix, name, priority) {
+    /**
+     * Assign the detected name to a topic: create the device or rename an existing one.
+     * With `force` a name from a less reliable source is used without waiting for the MQTT client ID.
+     */
+    async applyDeviceName(topicPrefix, name, priority, force) {
         const current = this.deviceNames[topicPrefix];
+        if (priority >= NAME_PRIORITY.mqttClient) {
+            delete this.candidateNames[topicPrefix];
+        }
+        else if (!current && !force && this.tasmotaTopics.has(topicPrefix)) {
+            // After a restart the hostname comes first (tele/.../STATE), but the device could be named
+            // by its MQTT client ID before. Wait for "Status 6", the message is buffered by the caller
+            const candidate = this.candidateNames[topicPrefix];
+            if (!candidate || priority >= candidate.priority) {
+                this.candidateNames[topicPrefix] = { name, priority };
+            }
+            return;
+        }
         if (current) {
             if (current.name === name) {
                 if (priority > current.priority) {
@@ -421,6 +449,13 @@ class MQTTBridge extends mqttBase_1.default {
         if (this.deviceNames[topicPrefix]) {
             return;
         }
+        const candidate = this.candidateNames[topicPrefix];
+        if (candidate) {
+            delete this.candidateNames[topicPrefix];
+            this.adapter.log.debug(`No MQTT client ID received for "${topicPrefix}" within ${NAME_TIMEOUT_MS / 1000}s, using the hostname "${candidate.name}" as device name`);
+            await this.applyDeviceName(topicPrefix, candidate.name, candidate.priority, true);
+            return;
+        }
         this.adapter.log.debug(`No device name received for "${topicPrefix}" within ${NAME_TIMEOUT_MS / 1000}s, using the topic as device name`);
         this.deviceNames[topicPrefix] = { name: topicPrefix, priority: NAME_PRIORITY.topic };
         await this.createClientForDevice(topicPrefix, topicPrefix);
@@ -460,7 +495,7 @@ class MQTTBridge extends mqttBase_1.default {
         // process the message like it would come with the standard full topic
         topic = info.standardTopic;
         // The name of the device can be part of this message
-        const detected = this.detectDeviceName(payload);
+        const detected = this.detectDeviceName(topic, payload);
         if (detected) {
             await this.applyDeviceName(topicPrefix, detected.name, detected.priority);
         }
