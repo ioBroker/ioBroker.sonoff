@@ -19,7 +19,7 @@
     "@iobroker/adapter-core": "^3.4.3",
     "@iobroker/dm-utils": "^3.2.2",
     "@iobroker/type-detector": "^6.2.0",
-    "mqtt": "^5.16.1",
+    "mqtt": "^5.17.0",
     "mqtt-connection": "^4.1.0"
   },
   "devDependencies": {
@@ -32,8 +32,8 @@
     "@iobroker/eslint-config": "^2.3.4",
     "@iobroker/testing": "^6.3.4",
     "@iobroker/types": "^7.2.5",
-    "@tsconfig/node22": "^22.0.6",
-    "@types/node": "^22.20.5",
+    "@tsconfig/node22": "^22.0.8",
+    "@types/node": "^22.20.7",
     "typescript": "~6.0.3"
   },
   "overrides": {
