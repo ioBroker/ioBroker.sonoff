@@ -124,6 +124,57 @@ describe('MQTT client reachability list', function () {
     });
 });
 
+// https://github.com/ioBroker/ioBroker.sonoff/issues/647
+describe('Device name for the commands without mapping', function () {
+    this.timeout(5000);
+
+    function setup(id) {
+        const adapter = createAdapter({ defaultQoS: 0, TELE_STATE: true, OBJ_TREE: false });
+        const broker = new MQTTBase(adapter);
+        const published = [];
+        broker.sendState2Client = (client, topic, val) => published.push({ topic, payload: String(val) });
+        const client = { id, iobId: id, stream: { remoteAddress: '127.0.0.1', remotePort: 12345 } };
+        broker.clients[id] = client;
+        broker.mappingClients[id] = id;
+        const send = (topic, payload) => broker.receivedTopic({ topic, payload: Buffer.from(payload) }, client);
+        return { adapter, broker, client, published, send };
+    }
+
+    it('takes the first part of an OpenBeken topic', async () => {
+        const { adapter, broker, client, published, send } = setup('Big_Lamp1');
+
+        await send('Big_Lamp1/connected', 'online');
+        await send('tele/Big_Lamp1/STATE', '{"Time":"2026-12-07T16:20:00","POWER":"ON"}');
+        assert.strictEqual(client._fallBackName, 'Big_Lamp1');
+
+        adapter.objects['sonoff.0.Big_Lamp1.Dimmer'] = {
+            _id: 'sonoff.0.Big_Lamp1.Dimmer',
+            type: 'state',
+            common: { name: 'Dimmer', type: 'number', role: 'level.dimmer', read: true, write: true },
+            native: {},
+        };
+        published.length = 0;
+        await broker.onStateChange('sonoff.0.Big_Lamp1.Dimmer', { val: 80, ack: false });
+        await delay(50);
+        assert.deepStrictEqual(published, [{ topic: 'cmnd/Big_Lamp1/Dimmer', payload: '80' }]);
+    });
+
+    it('takes the second part of a Tasmota topic, also after the last will', async () => {
+        const { client, send } = setup('DVES_X');
+
+        await send('tele/DVES_X/LWT', 'Online');
+        await send('tele/DVES_X/STATE', '{"Time":"2026-12-07T16:20:00","POWER":"ON"}');
+        assert.strictEqual(client._fallBackName, 'DVES_X');
+    });
+
+    it('takes the first part of the device-first full topic (%topic%/%prefix%/)', async () => {
+        const { client, send } = setup('DVES_X');
+
+        await send('DVES_X/tele/STATE', '{"Time":"2026-12-07T16:20:00","POWER":"ON"}');
+        assert.strictEqual(client._fallBackName, 'DVES_X');
+    });
+});
+
 async function getFreePort() {
     const server = net.createServer();
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

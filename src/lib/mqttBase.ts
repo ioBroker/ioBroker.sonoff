@@ -1522,7 +1522,8 @@ export default abstract class MQTTBase {
 
         const parts = packet.topic.split('/');
 
-        client._fallBackName ||= parts[1];
+        // Tasmota: <prefix>/<topic>/... (tele/kitchen/STATE), OpenBeken: <topic>/... (kitchen/connected), #647
+        client._fallBackName ||= ['tele', 'stat', 'cmnd'].includes(parts[0]) ? parts[1] : parts[0];
 
         let stateId = parts.pop() || '';
 
@@ -1711,8 +1712,11 @@ export default abstract class MQTTBase {
 
                     // Store topic mapping for state changes
                     let mappedTopic = packet.topic;
-                    if (mappedTopic.endsWith('/get')) {
-                        // OpenBeken: devicename/led_enableAll/get -> devicename/led_enableAll/set
+                    if (mappedTopic.endsWith('/get') && stateId.startsWith('led_')) {
+                        // OpenBeken: devicename/led_enableAll/get -> cmnd/devicename/led_enableAll
+                        // (<device>/<x>/set is only handled for numeric channels by OpenBeken)
+                        mappedTopic = `cmnd/${parts.join('/')}/${stateId}`;
+                    } else if (mappedTopic.endsWith('/get')) {
                         mappedTopic = mappedTopic.replace(/\/get$/, '/set');
                     } else if (parts[0] === 'stat' || parts[0] === 'tele') {
                         // Convert stat/tele topics to cmnd for outgoing commands.
@@ -1720,8 +1724,8 @@ export default abstract class MQTTBase {
                         // like tele/house/floor/device/POWER stay intact
                         mappedTopic = mappedTopic.replace(/^\w+\//, 'cmnd/').replace(/\/[^/]+$/, `/${stateId}`);
                     } else if (stateId.startsWith('led_')) {
-                        // OpenBeken without suffix: devicename/led_enableAll -> devicename/led_enableAll/set
-                        mappedTopic = `${packet.topic}/set`;
+                        // OpenBeken without suffix: devicename/led_enableAll -> cmnd/devicename/led_enableAll
+                        mappedTopic = `cmnd/${packet.topic}`;
                     }
                     client._map[stateId] = mappedTopic;
                 });
