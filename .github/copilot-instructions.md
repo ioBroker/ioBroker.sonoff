@@ -732,7 +732,7 @@ These rules apply to this repository and override the generic examples above.
 
 ### Language and Build
 - The source code is TypeScript in `src/`. `build/` is generated with `npm run build` (copies `src/lib/i18n` and runs `tsc`) and **must be committed together with the source changes**.
-- Requirements: Node.js >= 22.19 (`engines`), js-controller >= 6.0.11, admin >= 7.9.0. The CI tests Node.js 22.x, 24.x and 26.x on Ubuntu, Windows and macOS.
+- Requirements: Node.js >= 22.19 (`engines`), js-controller >= 6.0.11, admin >= 7.9.0. The CI tests Node.js 22.x, 24.x and 26.x on Ubuntu and Windows.
 - ESLint uses `@iobroker/eslint-config` via `eslint.config.mjs` with its Prettier rules (4 spaces, single quotes, 120 columns). `npm run lint` checks `src/` only, format test files with `npx prettier --write test/<file>.js`.
 
 ### Timers
