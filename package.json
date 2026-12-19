@@ -6,7 +6,7 @@
   "homepage": "https://github.com/ioBroker/ioBroker.sonoff",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ioBroker/ioBroker.sonoff"
+    "url": "git+https://github.com/ioBroker/ioBroker.sonoff.git"
   },
   "keywords": [
     "ioBroker",
