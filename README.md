@@ -227,7 +227,7 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
-### **WORK IN PROGRESS**
+### 5.5.0 (2026-12-19)
 * (@GermanBluefox) Decimal `Color` values (OpenBeken, Tasmota SetOption17) are accepted; `Hue`/`Saturation` are sent as `HSBColor1`/`HSBColor2` and do not change the brightness anymore (#649)
 * (@GermanBluefox) Fixed OpenBeken: writing led_* states now sends cmnd/<device>/led_xxx instead of setting channel 0 (#648)
 * (@GermanBluefox) Fixed: commands of OpenBeken devices without mapping were sent to `cmnd/connected/...` instead of `cmnd/<device>/...` (#647)
@@ -254,9 +254,6 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 
 ### 5.2.1 (2026-10-23)
 * (@GermanBluefox) Firmware with other texts for ON/OFF (e.g. "AN"/"AUS" of a German build) is supported: the texts of every device are requested and recognized automatically
-
-### 5.2.0 (2026-10-22)
-* (@GermanBluefox) The MQTT login of the built-in server and of the external broker can be taken from the central credential storage of admin (Settings → Credentials), admin 7.9.0+ is required (#629)
 
 Older changes can be found in [CHANGELOG_OLD.md](CHANGELOG_OLD.md)
 
