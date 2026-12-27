@@ -227,7 +227,7 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
-### **WORK IN PROGRESS**
+### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets
 * (@Schimi1983) Fixed: a device with a wrong user or password gets the return code 4
 
@@ -249,9 +249,6 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 * (@GermanBluefox) Every state the type-detector does not use for a device (e.g. `alive`, `Backlog`, `Wifi_SSId`, `INFO.*`, `info.connection`) gets `common.expert`, so admin shows it only in expert mode. The states of existing installations are updated at start, new and changed ones as they come
 * (@GermanBluefox) Added state `unreach` to every device, the inverse of `alive`, so that visualizations and voice assistants show when a device is not reachable
 * (@GermanBluefox) Bridge mode: devices are no longer renamed by hostname after restart or by stat/RESULT (#653)
-
-### 5.4.0 (2026-11-10)
-* (@GermanBluefox) The built-in MQTT server supports encrypted connections (MQTTS) with the certificates of ioBroker, new option "Secure (MQTTS)". The search for devices enables TLS on the devices then (#529)
 
 Older changes can be found in [CHANGELOG_OLD.md](CHANGELOG_OLD.md)
 
