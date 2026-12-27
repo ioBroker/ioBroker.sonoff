@@ -267,27 +267,17 @@ class MQTTBase {
         this.adapter.log.debug(`Set state after task: ${id}`);
         await this.adapter.setForeignStateAsync(id, val, true);
     }
-    updateState(task, val, callback) {
+    updateState(task, val) {
         if (typeof val === 'function') {
-            callback = val;
-            val = undefined;
+            // A part of the task and not a callback at the end of the queue, so that the values are stored in
+            // the order of the messages: a device sends stat/x/RESULT = {"POWER1":"ON"} and stat/x/POWER1 = ON
+            task.callback = val;
         }
-        if (val !== undefined) {
+        else if (val !== undefined) {
             task.setState = true;
             task.setValue = val;
         }
         this.tasks.push(task);
-        if (callback) {
-            const storeValue = callback;
-            this.taskCallbacks.push(async () => {
-                try {
-                    await storeValue();
-                }
-                catch (err) {
-                    this.warnRepeated(task.id, `Cannot process "${task.id}": ${err.message}`);
-                }
-            });
-        }
         this.adapter.log.debug(`Update state ${task.id} - ${this.tasks.length}`);
         if (this.tasks.length === 1) {
             this.processTasks().catch(err => this.adapter.log.error(err));
@@ -741,7 +731,7 @@ class MQTTBase {
         this.processingTasks = false;
         const doCallbacks = this.taskCallbacks;
         this.taskCallbacks = [];
-        doCallbacks.forEach(cb => void cb());
+        doCallbacks.forEach(cb => cb());
     }
     /**
      * Warns about a problem which is repeated again and again, e.g. on every connection attempt or with every
@@ -830,6 +820,7 @@ class MQTTBase {
         if (task.setState) {
             await this._setState(task.id, task.setValue);
         }
+        await task.callback?.();
     }
     createClient(client, callback) {
         // mqtt.0.cmnd.sonoff.POWER
@@ -1023,14 +1014,6 @@ class MQTTBase {
         if (!data || typeof data !== 'object') {
             return;
         }
-        const ledModeReadColorsID = `${this.adapter.namespace}.${client.iobId}.modeReadColors`;
-        if (this.cachedReadColors[ledModeReadColorsID] === undefined) {
-            void this.adapter.getForeignState(ledModeReadColorsID, (err, state) => {
-                this.cachedReadColors[ledModeReadColorsID] = !!state?.val;
-                setImmediate(() => this.checkData(client, topic, prefix, data, unit, path));
-            });
-            return;
-        }
         path ||= [];
         prefix ||= '';
         // Extract pressure and temperature units if available at this level for nested data
@@ -1119,7 +1102,7 @@ class MQTTBase {
                 // adaptions for magichome tasmota
                 if (attr === 'Color') {
                     // read vars
-                    allowReadColors = this.cachedReadColors[ledModeReadColorsID]; // allow for color read from MQTT (default off)
+                    allowReadColors = !!client._readColors; // allow for color read from MQTT (default off)
                     // OpenBeken and Tasmota with SetOption17 1 report the color as decimal "r,g,b[,c[,w]]"
                     data[attr] = normalizeColor(String(data[attr]));
                     // if ledFlags bit 2, read color from tasmota, else ignore
@@ -1200,6 +1183,11 @@ class MQTTBase {
                         val = data[attr];
                     }
                 }
+                // Sync .STATE.POWER -> .POWER
+                if (obj.id.includes('.STATE.POWER')) {
+                    const powerId = obj.id.replace('.STATE.POWER', '.POWER');
+                    obj.callback = () => this.syncPowerState(powerId, val ?? null).catch(err => this.warnRepeated(powerId, `Cannot sync "${powerId}": ${err.message}`));
+                }
                 this.updateState(obj, val);
                 // Special handling for Zigbee devices: create writable control states for Power and Dimmer
                 if ((attr === 'Power' || attr === 'Dimmer') &&
@@ -1231,11 +1219,6 @@ class MQTTBase {
                         this.updateState(controlObj, val);
                     }
                     this.adapter.log.debug(`Created Zigbee control state for device ${deviceId}: ${controlObj.id}`);
-                }
-                // Sync .STATE.POWER -> .POWER
-                if (obj.id.includes('.STATE.POWER')) {
-                    const powerId = obj.id.replace('.STATE.POWER', '.POWER');
-                    this.syncPowerState(powerId, val ?? null).catch(err => this.warnRepeated(powerId, `Cannot sync "${powerId}": ${err.message}`));
                 }
             }
             else {
@@ -1300,12 +1283,12 @@ class MQTTBase {
                     };
                     obj.data.common.name =
                         `${client.id} ${prefix ? `${prefix} ` : ''}${path.length ? `${path.join(' ')} ` : ''} ${replaceAttr}`;
-                    this.updateState(obj, val);
                     // Sync .STATE.POWER -> .POWER
                     if (obj.id.includes('.STATE.POWER')) {
                         const powerId = obj.id.replace('.STATE.POWER', '.POWER');
-                        this.syncPowerState(powerId, val ?? null).catch(err => this.warnRepeated(powerId, `Cannot sync "${powerId}": ${err.message}`));
+                        obj.callback = () => this.syncPowerState(powerId, val ?? null).catch(err => this.warnRepeated(powerId, `Cannot sync "${powerId}": ${err.message}`));
                     }
+                    this.updateState(obj, val);
                 }
             }
         }
@@ -1326,6 +1309,10 @@ class MQTTBase {
         }
         // update alive state
         await this.updateAlive(client, true);
+        // All messages wait till the setting is read, else the ones which do not need it would overtake the others
+        const readColorsId = `${this.adapter.namespace}.${client.iobId}.modeReadColors`;
+        this.cachedReadColors[readColorsId] ||= this.adapter.getForeignStateAsync(readColorsId).then(state => !!state?.val, () => false);
+        client._readColors = await this.cachedReadColors[readColorsId];
         if (client._will?.topic && packet.topic === client._will.topic) {
             client._will.payload = packet.payload;
             return;

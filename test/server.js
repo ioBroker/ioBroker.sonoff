@@ -168,6 +168,52 @@ describe('Queue of the received values', function () {
         assert.deepStrictEqual(written, ['A=1', 'B=2', 'C=3', 'D=4', 'E=5']);
     });
 
+    it('stores the values in the order of the messages, also of plain topics', async () => {
+        const { adapter, broker } = setup();
+        const written = [];
+        // the mock uses it for all writes
+        const setState = adapter.setForeignStateAsync;
+        adapter.setForeignStateAsync = async (id, val, ack) => {
+            if (id.endsWith('.POWER1')) {
+                written.push(val);
+            }
+            return setState(id, val, ack);
+        };
+        broker.clients.plug = { id: 'plug', iobId: 'plug' };
+        adapter.states['sonoff.0.plug.alive'] = { val: true };
+
+        // Tasmota reports every switching twice, here two times in quick succession and as the first messages
+        for (const val of ['ON', 'OFF']) {
+            for (const [topic, payload] of [
+                ['stat/plug/RESULT', `{"POWER1":"${val}"}`],
+                ['stat/plug/POWER1', val],
+            ]) {
+                void broker.receivedTopic({ topic, payload: Buffer.from(payload) }, broker.clients.plug);
+            }
+        }
+        await delay(50);
+
+        assert.deepStrictEqual(written, [true, true, false, false]);
+    });
+
+    it('stores the last POWER, also from STATE with "Create object tree"', async () => {
+        const { adapter, broker } = setup(true);
+        broker.clients.lamp = { id: 'lamp', iobId: 'lamp' };
+        adapter.states['sonoff.0.lamp.alive'] = { val: true };
+
+        for (const [topic, payload] of [
+            ['stat/lamp/POWER', 'ON'],
+            ['tele/lamp/SENSOR', '{"ENERGY":{"Power":12,"Voltage":230,"Current":0.05}}'],
+            ['stat/lamp/POWER', 'OFF'],
+            ['tele/lamp/STATE', '{"POWER":"ON"}'],
+        ]) {
+            void broker.receivedTopic({ topic, payload: Buffer.from(payload) }, broker.clients.lamp);
+        }
+        await delay(50);
+
+        assert.strictEqual(adapter.states['sonoff.0.lamp.POWER'].val, true);
+    });
+
     it('goes on with the other values and devices after a failed write', async () => {
         const { adapter, send, warnings } = setup();
         const setState = adapter.setForeignStateAsync;
