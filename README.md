@@ -227,7 +227,7 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
-### **WORK IN PROGRESS**
+### 5.5.3 (2026-12-27)
 * (@Schimi1983) Fixed: a failed write or a value name with a dot at the end (e.g. `Zaehler Nr.` of a smart meter) stopped the processing of the values of all devices or the adapter
 * (@Schimi1983) Fixed: a relay of a device with several relays (`POWER1`, `POWER2`, ...) jumped back to its older states for a moment if it was switched several times in quick succession, in rare cases a value was not stored or a button press was stored twice
 
@@ -248,11 +248,6 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 
 ### 5.4.0 (2026-11-10)
 * (@GermanBluefox) The built-in MQTT server supports encrypted connections (MQTTS) with the certificates of ioBroker, new option "Secure (MQTTS)". The search for devices enables TLS on the devices then (#529)
-
-### 5.3.0 (2026-11-10)
-* (@GermanBluefox) Presses of remote controls (`tele/<topic>/SWITCH`, e.g. eWeLink R5 with the Berry script Tasmota-eWeLinkRemote) are stored, new option "For tele/SWITCH" (#515)
-* (@GermanBluefox) New option "Additional topics": values of own topics like `stat/<topic>/PIR1` are stored, also with wildcards (`PIR*`) (#281)
-* (@GermanBluefox) Every device has the state `Backlog` to send any Tasmota command, e.g. `POWER1 TOGGLE` (#277)
 
 Older changes can be found in [CHANGELOG_OLD.md](CHANGELOG_OLD.md)
 
