@@ -227,6 +227,9 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
+### **WORK IN PROGRESS**
+* (@Schimi1983) All states of the devices are visible without the expert mode again. Version 5.5.0 hid every state the type-detector does not use for a device, e.g. `INFO.*`, `Wifi_SSId` or all relays but one. The flag is removed at the start, also if you set it yourself (#670)
+
 ### 5.5.0 (2026-12-19)
 * (@GermanBluefox) Decimal `Color` values (OpenBeken, Tasmota SetOption17) are accepted; `Hue`/`Saturation` are sent as `HSBColor1`/`HSBColor2` and do not change the brightness anymore (#649)
 * (@GermanBluefox) Fixed OpenBeken: writing led_* states now sends cmnd/<device>/led_xxx instead of setting channel 0 (#648)

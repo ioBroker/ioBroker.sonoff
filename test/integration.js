@@ -370,6 +370,13 @@ tests.integration(path.join(__dirname, '..'), {
                     }
                 });
 
+                // A state hidden by version 5.5.0 (#670)
+                await harness.objects.setObjectAsync('sonoff.0.Hidden.Uptime', {
+                    type: 'state',
+                    common: { name: 'Uptime', role: 'state', type: 'mixed', read: true, write: false, expert: true },
+                    native: {}
+                });
+
                 // Start adapter
                 await harness.startAdapterAndWait();
 
@@ -431,6 +438,20 @@ tests.integration(path.join(__dirname, '..'), {
                 // Should have at least one client connected
                 if (connectionState.val.indexOf(',') === -1) {
                     throw new Error('Expected at least two clients connected (comma-separated)');
+                }
+            });
+
+            it('Should hide only the internal states without the expert mode', async function() {
+                this.timeout(5000);
+
+                const { rows } = await harness.objects.getObjectListAsync({ startkey: 'sonoff.0.', endkey: 'sonoff.0.\u9999' });
+                const states = rows.filter(row => row.value.type === 'state');
+                const hidden = states.filter(row => row.value.common.expert).map(row => row.id).sort();
+                if (!states.some(row => row.id === 'sonoff.0.Hidden.Uptime')) {
+                    throw new Error('The state hidden by version 5.5.0 is missing');
+                }
+                if (hidden.join() !== 'sonoff.0.info.connection,sonoff.0.info.deviceManager') {
+                    throw new Error(`Unexpected states with common.expert: ${hidden.join(', ')}`);
                 }
             });
 

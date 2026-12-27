@@ -12,7 +12,7 @@ import type MQTTBase from './lib/mqttBase';
 import { findShortenedStates } from './lib/checkStates';
 import SonoffDeviceManagement from './lib/deviceManager';
 import { fetchLatestTasmotaVersion } from './lib/firmware';
-import { ExpertFlags } from './lib/expertFlags';
+import { showHiddenStates } from './lib/expertFlags';
 import type { SonoffAdapterConfig } from './types';
 
 /** How many shortened states are written into the log */
@@ -24,8 +24,8 @@ export class SonoffAdapter extends Adapter {
     declare config: SonoffAdapterConfig;
     server: MQTTBase | null = null;
     deviceManagement: SonoffDeviceManagement | null = null;
-    /** Hides the states the type-detector does not use (`common.expert`) */
-    private expertFlags: ExpertFlags | null = null;
+    /** The adapter is being stopped */
+    private stopped = false;
     /** Stops watching the credential from the central storage */
     private unsubscribeCredentials: (() => Promise<void>) | null = null;
 
@@ -35,7 +35,7 @@ export class SonoffAdapter extends Adapter {
             name: 'sonoff',
             ready: () => this.main(),
             unload: async (cb?: () => void): Promise<void> => {
-                this.expertFlags?.stop();
+                this.stopped = true;
                 if (this.unsubscribeCredentials) {
                     await this.unsubscribeCredentials().catch(() => {});
                     this.unsubscribeCredentials = null;
@@ -54,8 +54,6 @@ export class SonoffAdapter extends Adapter {
                     return;
                 }
                 this.deviceManagement?.onObjectChange(id, obj as ioBroker.ChannelObject | ioBroker.StateObject | null);
-                // the device management subscribes to the objects of the instance
-                this.expertFlags?.onObjectChange(id, obj);
             },
             stateChange: (id: string, state: ioBroker.State | null | undefined): void => {
                 this.log.debug(`stateChange ${id}: ${JSON.stringify(state)}`);
@@ -72,9 +70,6 @@ export class SonoffAdapter extends Adapter {
 
     private async main(): Promise<void> {
         this.deviceManagement = new SonoffDeviceManagement(this);
-        // the states of older versions; new and changed objects are checked from their objectChange on
-        this.expertFlags = new ExpertFlags(this);
-        this.expertFlags.schedule();
 
         // subscribe for all own variables
         this.subscribeStates('*');
@@ -88,6 +83,11 @@ export class SonoffAdapter extends Adapter {
                 } else if (state._id.match(/\.unreach$/) && state.common?.role === 'indicator.maintenance.unreach') {
                     await this.setForeignStateAsync(state._id, true, true);
                 }
+            }
+            // before the server starts, because it changes the objects as soon as a device connects
+            await showHiddenStates(this, states, () => this.stopped);
+            if (this.stopped) {
+                return;
             }
         }
 

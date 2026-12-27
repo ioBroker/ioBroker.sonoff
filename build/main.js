@@ -25,8 +25,8 @@ const FIRMWARE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 class SonoffAdapter extends adapter_core_1.Adapter {
     server = null;
     deviceManagement = null;
-    /** Hides the states the type-detector does not use (`common.expert`) */
-    expertFlags = null;
+    /** The adapter is being stopped */
+    stopped = false;
     /** Stops watching the credential from the central storage */
     unsubscribeCredentials = null;
     constructor(options = {}) {
@@ -35,7 +35,7 @@ class SonoffAdapter extends adapter_core_1.Adapter {
             name: 'sonoff',
             ready: () => this.main(),
             unload: async (cb) => {
-                this.expertFlags?.stop();
+                this.stopped = true;
                 if (this.unsubscribeCredentials) {
                     await this.unsubscribeCredentials().catch(() => { });
                     this.unsubscribeCredentials = null;
@@ -54,8 +54,6 @@ class SonoffAdapter extends adapter_core_1.Adapter {
                     return;
                 }
                 this.deviceManagement?.onObjectChange(id, obj);
-                // the device management subscribes to the objects of the instance
-                this.expertFlags?.onObjectChange(id, obj);
             },
             stateChange: (id, state) => {
                 this.log.debug(`stateChange ${id}: ${JSON.stringify(state)}`);
@@ -71,9 +69,6 @@ class SonoffAdapter extends adapter_core_1.Adapter {
     }
     async main() {
         this.deviceManagement = new deviceManager_1.default(this);
-        // the states of older versions; new and changed objects are checked from their objectChange on
-        this.expertFlags = new expertFlags_1.ExpertFlags(this);
-        this.expertFlags.schedule();
         // subscribe for all own variables
         this.subscribeStates('*');
         // read all states and set alive to false and its inverse unreach to true
@@ -86,6 +81,11 @@ class SonoffAdapter extends adapter_core_1.Adapter {
                 else if (state._id.match(/\.unreach$/) && state.common?.role === 'indicator.maintenance.unreach') {
                     await this.setForeignStateAsync(state._id, true, true);
                 }
+            }
+            // before the server starts, because it changes the objects as soon as a device connects
+            await (0, expertFlags_1.showHiddenStates)(this, states, () => this.stopped);
+            if (this.stopped) {
+                return;
             }
         }
         await this.reportShortenedStates();

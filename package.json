@@ -18,7 +18,6 @@
   "dependencies": {
     "@iobroker/adapter-core": "^3.4.3",
     "@iobroker/dm-utils": "^3.2.2",
-    "@iobroker/type-detector": "^6.2.0",
     "mqtt": "^5.17.0",
     "mqtt-connection": "^4.1.0"
   },
