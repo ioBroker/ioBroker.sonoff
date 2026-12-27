@@ -227,7 +227,7 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
-### **WORK IN PROGRESS**
+### 5.5.1 (2026-12-27)
 * (@GermanBluefox) Only rarely used states (e.g. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) are hidden without expert mode. All others, like every relay, sensor and energy value, `alive`, `INFO.IPAddress` or `info.connection`, are visible again, also in existing installations (#670)
 
 ### 5.5.0 (2026-12-19)
@@ -254,9 +254,6 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 * (@GermanBluefox) A device with a wrong MQTT password is reported only once per hour instead of on every connection attempt, the other attempts are logged as debug (#548)
 * (@GermanBluefox) Control characters (e.g. 0x00) of a corrupted payload are escaped in the warning "cannot parse data", so they do not corrupt the log file (#586)
 * (@GermanBluefox) The timers use the adapter functions, so they are cleared when the adapter stops
-
-### 5.2.1 (2026-10-23)
-* (@GermanBluefox) Firmware with other texts for ON/OFF (e.g. "AN"/"AUS" of a German build) is supported: the texts of every device are requested and recognized automatically
 
 Older changes can be found in [CHANGELOG_OLD.md](CHANGELOG_OLD.md)
 

@@ -1,8 +1,21 @@
 {
   "common": {
     "name": "sonoff",
-    "version": "5.5.0",
+    "version": "5.5.1",
     "news": {
+      "5.5.1": {
+        "en": "Only rarely used states (e.g. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) are hidden without expert mode. All others, like every relay, sensor and energy value, `alive`, `INFO.IPAddress` or `info.connection`, are visible again, also in existing installations (#670)",
+        "de": "Nur selten benutzte Zustände (z. B. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) sind ohne Expertenmodus verborgen. Alle anderen, wie jedes Relais, jeder Sensor- und Energiewert, `alive`, `INFO.IPAddress` oder `info.connection`, sind wieder sichtbar, auch in bestehenden Installationen (#670)",
+        "ru": "Без экспертного режима скрыты только редко используемые состояния (например, `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`). Все остальные, например каждое реле, значения датчиков и энергии, `alive`, `INFO.IPAddress` или `info.connection`, снова видны, в том числе в существующих установках (#670)",
+        "pt": "Apenas os estados raramente usados (por exemplo, `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) ficam ocultos sem o modo especialista. Todos os outros, como cada relé, valor de sensor e de energia, `alive`, `INFO.IPAddress` ou `info.connection`, voltam a ser visíveis, também em instalações existentes (#670)",
+        "nl": "Alleen zelden gebruikte statussen (bijv. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) zijn verborgen zonder de expertmodus. Alle andere, zoals elk relais, elke sensor- en energiewaarde, `alive`, `INFO.IPAddress` of `info.connection`, zijn weer zichtbaar, ook in bestaande installaties (#670)",
+        "fr": "Seuls les états rarement utilisés (par ex. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) sont masqués sans le mode expert. Tous les autres, comme chaque relais, valeur de capteur et d'énergie, `alive`, `INFO.IPAddress` ou `info.connection`, sont à nouveau visibles, y compris dans les installations existantes (#670)",
+        "it": "Solo gli stati usati raramente (ad es. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) sono nascosti senza la modalità esperto. Tutti gli altri, come ogni relè, valore di sensore e di energia, `alive`, `INFO.IPAddress` o `info.connection`, sono di nuovo visibili, anche nelle installazioni esistenti (#670)",
+        "es": "Solo los estados poco utilizados (p. ej., `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) se ocultan sin el modo experto. Todos los demás, como cada relé, valor de sensor y de energía, `alive`, `INFO.IPAddress` o `info.connection`, vuelven a ser visibles, también en las instalaciones existentes (#670)",
+        "pl": "Bez trybu eksperta ukryte są tylko rzadko używane stany (np. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`). Wszystkie inne, jak każdy przekaźnik, wartości czujników i energii, `alive`, `INFO.IPAddress` lub `info.connection`, są znowu widoczne, także w istniejących instalacjach (#670)",
+        "uk": "Без експертного режиму приховані лише рідко використовувані стани (наприклад, `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`). Усі інші, як-от кожне реле, значення датчиків та енергії, `alive`, `INFO.IPAddress` або `info.connection`, знову видимі, також у наявних встановленнях (#670)",
+        "zh-cn": "只有很少使用的状态（例如 `Heap`、`LoadAvg`、`Wifi_BSSId`、`INFO.SDK`、`Backlog`）在非专家模式下隐藏。所有其他状态，例如每个继电器、传感器值和能量值、`alive`、`INFO.IPAddress` 或 `info.connection`，都重新可见，现有安装也是如此 (#670)"
+      },
       "5.5.0": {
         "en": "Decimal `Color` values (OpenBeken, Tasmota SetOption17) are accepted; `Hue`/`Saturation` are sent as `HSBColor1`/`HSBColor2` and do not change the brightness anymore (#649)\nFixed OpenBeken: writing led_* states now sends cmnd/<device>/led_xxx instead of setting channel 0 (#648)\nFixed: commands of OpenBeken devices without mapping were sent to `cmnd/connected/...` instead of `cmnd/<device>/...` (#647)\nPrevented overlapping client-list updates from reporting connected devices as unreachable after many devices reconnect at once\nEvery state the type-detector does not use for a device (e.g. `alive`, `Backlog`, `Wifi_SSId`, `INFO.*`, `info.connection`) gets `common.expert`, so admin shows it only in expert mode. The states of existing installations are updated at start, new and changed ones as they come\nAdded state `unreach` to every device, the inverse of `alive`, so that visualizations and voice assistants show when a device is not reachable\nBridge mode: devices are no longer renamed by hostname after restart or by stat/RESULT (#653)",
         "de": "Dezimale `Color`-Werte (OpenBeken, Tasmota SetOption17) werden akzeptiert; `Hue`/`Saturation` werden als `HSBColor1`/`HSBColor2` gesendet und ändern die Helligkeit nicht mehr (#649)\nOpenBeken behoben: Das Schreiben von led_*-Datenpunkten sendet jetzt cmnd/<device>/led_xxx, statt Kanal 0 zu setzen (#648)\nBehoben: Befehle an OpenBeken-Geräte ohne Zuordnung wurden an `cmnd/connected/...` statt an `cmnd/<device>/...` gesendet (#647)\nÜberlappende Aktualisierungen der Client-Liste melden verbundene Geräte nicht mehr als nicht erreichbar, wenn sich viele Geräte gleichzeitig neu verbinden\nJeder Datenpunkt, den der Type-Detector für ein Gerät nicht verwendet (z. B. `alive`, `Backlog`, `Wifi_SSId`, `INFO.*`, `info.connection`), erhält `common.expert`, sodass Admin ihn nur im Expertenmodus anzeigt. Die Datenpunkte bestehender Installationen werden beim Start aktualisiert, neue und geänderte, sobald sie eintreffen\nNeuer Datenpunkt `unreach` an jedem Gerät, das Gegenteil von `alive`, damit Visualisierungen und Sprachassistenten anzeigen, wenn ein Gerät nicht erreichbar ist\nBridge-Modus: Geräte werden nach einem Neustart oder durch stat/RESULT nicht mehr nach dem Hostnamen umbenannt (#653)",
@@ -80,19 +93,6 @@
         "pl": "Logowanie MQTT wbudowanego serwera i zewnętrznego brokera można pobrać z centralnego magazynu poświadczeń administratora (Ustawienia → Poświadczenia), wymagany jest admin 7.9.0+ (#629)",
         "uk": "Логін MQTT вбудованого сервера та зовнішнього брокера можна взяти з центрального сховища облікових даних адміністратора (Налаштування → Облікові дані), потрібен admin 7.9.0+ (#629)",
         "zh-cn": "内置服务器和外部代理的 MQTT 登录可以从管理员的中央凭证存储中获取（设置 → 证书），需要管理员 7.9.0+（#629）"
-      },
-      "5.1.1": {
-        "en": "Admin 7.6.20+ is required. Added missing translations. The tests run on Windows and macOS too",
-        "de": "Admin 7.6.20+ ist nötig. Fehlende Übersetzungen. Die Tests laufen auf Windows und macOS",
-        "ru": "Требуется администратор версии 7.6.20+. Добавлены недостающие переводы. Тесты также работают в Windows и macOS",
-        "pt": "Requer o Admin 7.6.20+. Adição de traduções faltantes. Os testes também são em Windows e macOS",
-        "nl": "Admin 7.6.20+ is vereist. Ontbrekende vertalingen toegevoegd. De tests worden ook uitgevoerd op Windows en MacOS",
-        "fr": "Admin 7.6.20+ est requis. Ajout de traductions manquantes. Les tests se font aussi sur Windows et macOS",
-        "it": "Serve Admin 7.6.20+. Aggiunte traduzioni mancanti. I test sono anche su Windows e macOS",
-        "es": "Se necesita Admin 7.6.20+. Añadió las traducciones que faltaban Las pruebas también son en Windows y macOS",
-        "pl": "Wymagany jest Admin 7.6.20+. Dodano brakujące tłumaczenia. Testy działają również w systemach Windows i macOS",
-        "uk": "Адміністратор 7.6.20+ обов'язковий. Додані відсутні переклади. Тести також виконуються на Windows та macOS",
-        "zh-cn": "需要管理员 7.6.20+。添加了缺失的翻译。测试也在 Windows 和 macOS 上运行"
       }
     },
     "messages": [
