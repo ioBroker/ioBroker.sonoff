@@ -5,7 +5,7 @@
 'use strict';
 
 const assert = require('node:assert');
-const { ExpertFlags, expertChanges, groupObjects, usedStateIds } = require('../build/lib/expertFlags');
+const { ExpertFlags, expertChanges, groupObjects, isRarelyUsed, usedStateIds } = require('../build/lib/expertFlags');
 
 const NS = 'sonoff.0';
 const POW = `${NS}.Sonoff_POW`;
@@ -33,8 +33,11 @@ function installation() {
     state(objects, `${POW}.ENERGY_Voltage`, 'value.voltage', 'number', { unit: 'V' });
     state(objects, `${POW}.ENERGY_Factor`, 'value', 'number');
     state(objects, `${POW}.Wifi_SSId`, 'text', 'string');
+    state(objects, `${POW}.Wifi_BSSId`, 'text', 'string');
+    state(objects, `${POW}.Heap`, 'info.status', 'number', { unit: 'kB' });
     // no object for INFO: the state belongs to the channel
     state(objects, `${POW}.INFO.Module`, 'info.model', 'string');
+    state(objects, `${POW}.INFO.SDK`, 'info.firmware', 'string');
 
     channel(objects, `${NS}.info`);
     state(objects, `${NS}.info.connection`, 'info.status', 'string');
@@ -94,22 +97,107 @@ describe('Expert flag of the states', () => {
         ]);
     });
 
-    it('hides the states the type-detector does not use', () => {
+    it('hides only the rarely used states', () => {
         const groups = groupObjects(installation(), NS);
-        assert.deepStrictEqual(changed(groups.get(POW), POW, true), [
-            'ENERGY_Factor',
-            'INFO.Module',
-            'Wifi_SSId',
-            'alive',
-        ]);
+        assert.deepStrictEqual(changed(groups.get(POW), POW, true), ['Heap', 'INFO.SDK', 'Wifi_BSSId']);
         const used = usedStateIds(groups.get(POW));
         assert.ok(used.has(`${POW}.POWER`));
         assert.ok(used.has(`${POW}.ENERGY_Power`));
     });
 
+    it('does not hide a rarely used state the type-detector uses', () => {
+        const objects = {};
+        channel(objects, POW);
+        state(objects, `${POW}.Heap`, 'value.temperature', 'number', { unit: '°C' });
+        assert.ok(usedStateIds(objects).has(`${POW}.Heap`));
+        assert.deepStrictEqual(expertChanges(objects), []);
+    });
+
+    it('shows every relay and sensor, although the type-detector uses only one per channel (#670)', () => {
+        const objects = {};
+        channel(objects, POW);
+        for (let i = 1; i <= 4; i++) {
+            state(objects, `${POW}.POWER${i}`, 'switch', 'boolean', { write: true });
+            state(objects, `${POW}.DS18B20-${i}_Temperature`, 'value.temperature', 'number', { unit: '°C' });
+        }
+        // as version 5.5.0 left them
+        const used = usedStateIds(objects);
+        const states = Object.keys(objects).filter(id => objects[id].type === 'state' && !used.has(id));
+        assert.ok(states.length > 0);
+        states.forEach(id => (objects[id].common.expert = true));
+
+        assert.deepStrictEqual(
+            expertChanges(objects).sort((a, b) => (a.id < b.id ? -1 : 1)),
+            states.sort().map(id => ({ id, expert: false })),
+        );
+    });
+
+    it('knows the rarely used states with and without the object tree', () => {
+        const rare = [
+            'Heap',
+            'STATE.Heap',
+            'Time',
+            'STATE.Time',
+            'SENSOR.Time',
+            'ENERGY.Time',
+            'Wifi_Channel',
+            'STATE.Wifi.Channel',
+            'INFO.Core',
+            'INFO.Info1_Core',
+            'INFO.Info1.Core',
+            'INFO.DNSServer1',
+            'Backlog',
+            'MqttPassword',
+            'RESULT.MqttPassword',
+            'Password1',
+            'SetOption3',
+            'RESULT.GPIO1',
+        ];
+        const visible = [
+            'POWER',
+            'POWER2',
+            'STATE.POWER2',
+            'alive',
+            'unreach',
+            'Uptime',
+            'Vcc',
+            'Wifi_RSSI',
+            'Wifi_Signal',
+            'Wifi_SSId',
+            'STATE.Wifi.SSId',
+            'INFO.Version',
+            'INFO.Info1_Version',
+            'INFO.Info2.IPAddress',
+            'INFO.Hostname',
+            'INFO.Mac',
+            'INFO.RestartReason',
+            'ENERGY_Total',
+            'SENSOR.ENERGY.Today',
+            'Channel_0',
+            'Switch1',
+            'Timer1_Time',
+            'RESULT.Timer1_Mode',
+            'PMS5003_PM2.5',
+            'modeReadColors',
+        ];
+        assert.deepStrictEqual(
+            rare.filter(id => !isRarelyUsed(`${POW}.${id}`)),
+            [],
+        );
+        assert.deepStrictEqual(
+            visible.filter(id => isRarelyUsed(`${POW}.${id}`)),
+            [],
+        );
+        assert.strictEqual(isRarelyUsed(`${NS}.info.connection`), false);
+        // created and hidden by dm-utils
+        assert.strictEqual(isRarelyUsed(`${NS}.info.deviceManager`), true);
+        // a device with the name of a rarely used state
+        assert.strictEqual(isRarelyUsed(`${NS}.info.clients.Heap`), false);
+    });
+
     it('does not count the type "info", which takes every state', () => {
         const groups = groupObjects(installation(), NS);
-        assert.deepStrictEqual(changed(groups.get(`${NS}.info`), `${NS}.info`, true), ['connection']);
+        assert.deepStrictEqual([...usedStateIds(groups.get(`${NS}.info`))], []);
     });
 
     it('detects the states directly in a device on their own', () => {
@@ -126,9 +214,9 @@ describe('Expert flag of the states', () => {
     it('shows a state again that the type-detector uses, and leaves right flags alone', () => {
         const group = groupObjects(installation(), NS).get(POW);
         group[`${POW}.POWER`].common.expert = true;
-        group[`${POW}.alive`].common.expert = true;
+        group[`${POW}.Heap`].common.expert = true;
         assert.deepStrictEqual(changed(group, POW, false), ['POWER']);
-        assert.ok(!changed(group, POW, true).includes('alive'));
+        assert.ok(!changed(group, POW, true).includes('Heap'));
     });
 
     it('writes only the wrong flags, and removes the flag of a used state', async () => {
@@ -141,12 +229,10 @@ describe('Expert flag of the states', () => {
         assert.deepStrictEqual(
             adapter.written.sort((a, b) => (a.id < b.id ? -1 : 1)),
             [
-                { id: `${POW}.ENERGY_Factor`, expert: true },
-                { id: `${POW}.INFO.Module`, expert: true },
+                { id: `${POW}.Heap`, expert: true },
+                { id: `${POW}.INFO.SDK`, expert: true },
                 { id: `${POW}.POWER`, expert: undefined },
-                { id: `${POW}.Wifi_SSId`, expert: true },
-                { id: `${POW}.alive`, expert: true },
-                { id: `${NS}.info.connection`, expert: true },
+                { id: `${POW}.Wifi_BSSId`, expert: true },
             ],
         );
         assert.strictEqual('expert' in objects[`${POW}.POWER`].common, false);
@@ -163,7 +249,7 @@ describe('Expert flag of the states', () => {
         await flags.check();
 
         // the expert flag written by the check, a new name: nothing to check
-        flags.onObjectChange(`${POW}.alive`, objects[`${POW}.alive`]);
+        flags.onObjectChange(`${POW}.Heap`, objects[`${POW}.Heap`]);
         flags.onObjectChange(`${POW}.POWER`, {
             ...objects[`${POW}.POWER`],
             common: { ...objects[`${POW}.POWER`].common, name: 'x' },

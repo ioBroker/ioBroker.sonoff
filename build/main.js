@@ -25,7 +25,7 @@ const FIRMWARE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 class SonoffAdapter extends adapter_core_1.Adapter {
     server = null;
     deviceManagement = null;
-    /** Hides the states the type-detector does not use (`common.expert`) */
+    /** Shows the rarely used states only in expert mode (`common.expert`) */
     expertFlags = null;
     /** Stops watching the credential from the central storage */
     unsubscribeCredentials = null;

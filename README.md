@@ -227,6 +227,9 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
+### **WORK IN PROGRESS**
+* (@GermanBluefox) Only rarely used states (e.g. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) are hidden without expert mode. All others, like every relay, sensor and energy value, `alive`, `INFO.IPAddress` or `info.connection`, are visible again, also in existing installations (#670)
+
 ### 5.5.0 (2026-12-19)
 * (@GermanBluefox) Decimal `Color` values (OpenBeken, Tasmota SetOption17) are accepted; `Hue`/`Saturation` are sent as `HSBColor1`/`HSBColor2` and do not change the brightness anymore (#649)
 * (@GermanBluefox) Fixed OpenBeken: writing led_* states now sends cmnd/<device>/led_xxx instead of setting channel 0 (#648)
