@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BACKLOG = exports.FORBIDDEN_CHARS = void 0;
+exports.BACKLOG = exports.WARN_INTERVAL = exports.FORBIDDEN_CHARS = void 0;
 exports.escapeControlChars = escapeControlChars;
 exports.compileTopicPatterns = compileTopicPatterns;
 exports.detectValueType = detectValueType;
@@ -46,7 +46,7 @@ const hueCalc = true;
 exports.FORBIDDEN_CHARS = /[\]\\[*,;'"`<>\\?]/g;
 const NO_PREFIX = '';
 /** A device with a wrong password retries every few seconds: warn about it only once per hour */
-const WARN_INTERVAL = 3_600_000;
+exports.WARN_INTERVAL = 3_600_000;
 /**
  * Escapes control characters, e.g. a 0x00 byte of a corrupted MQTT message, as `\x00`. A text received
  * from a device is written to the log in one line then and does not corrupt the log file.
@@ -752,7 +752,7 @@ class MQTTBase {
         text = escapeControlChars(text);
         const now = Date.now();
         const repeated = this.repeatedWarnings[key];
-        if (repeated && now - repeated.lastWarning < WARN_INTERVAL) {
+        if (repeated && now - repeated.lastWarning < exports.WARN_INTERVAL) {
             repeated.attempts++;
             this.adapter.log.debug(text);
             return;
@@ -761,7 +761,7 @@ class MQTTBase {
         this.adapter.log.warn(`${text.replace(/\.$/, '')}${attempts}. Further attempts are logged as debug for one hour`);
         // forget the ones which did not try again, so random client IDs do not fill the memory
         for (const id in this.repeatedWarnings) {
-            if (now - this.repeatedWarnings[id].lastWarning >= WARN_INTERVAL) {
+            if (now - this.repeatedWarnings[id].lastWarning >= exports.WARN_INTERVAL) {
                 delete this.repeatedWarnings[id];
             }
         }
