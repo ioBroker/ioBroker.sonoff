@@ -139,15 +139,16 @@ function normalizeColor(val) {
     return str;
 }
 class MQTTBase {
-    clients = {};
+    // without prototype, as the IDs come from the devices: "constructor" must not be found in an empty list
+    clients = Object.create(null);
     clientsUpdate = Promise.resolve();
     tasks = [];
     taskCallbacks = [];
+    mappingClients = Object.create(null);
     /** `processTasks` is working on the queue */
     processingTasks = false;
     /** Repeated problems (wrong password, failed write): time of the last warning and the attempts since */
     repeatedWarnings = {};
-    mappingClients = {};
     adapter;
     cacheAddedObjects = {};
     cachedModeExor = {};
