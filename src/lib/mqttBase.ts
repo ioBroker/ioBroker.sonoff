@@ -8,7 +8,7 @@ export const FORBIDDEN_CHARS = /[\]\\[*,;'"`<>\\?]/g;
 const NO_PREFIX = '';
 
 /** A device with a wrong password retries every few seconds: warn about it only once per hour */
-const WARN_INTERVAL = 3_600_000;
+export const WARN_INTERVAL = 3_600_000;
 
 /**
  * Escapes control characters, e.g. a 0x00 byte of a corrupted MQTT message, as `\x00`. A text received

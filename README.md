@@ -281,6 +281,8 @@ For other cases, compare the options:
 * (@Voodoo2man) Create missing parent folders for nested device states and the client list, also in existing installations.
 * (@Schimi1983) README: added the first steps, a table of the settings, a table of the topics and solutions for common problems, corrected the default values of `modeLedExor` and `modeReadColors`
 * (@Schimi1983) Configuration page: port and IP of the built-in server have their own heading, added help texts, a warning before "Create object tree" is changed and a check of "Additional topics", corrected the translations
+* (@Schimi1983) Added limits for the built-in MQTT server: a connection must log in within 30 seconds with a login packet of at most 100 KB, and only 500 connections may wait for their login at the same time
+* (@Schimi1983) At most 100 clients with a failed login and 100 addresses with a failed TLS connection get their own warning per hour, all others share one. Very long client IDs are shortened in it
 
 ### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets

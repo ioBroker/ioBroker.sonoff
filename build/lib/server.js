@@ -42,6 +42,20 @@ const node_tls_1 = require("node:tls");
 const mqtt_connection_1 = __importDefault(require("mqtt-connection"));
 const mqttBase_1 = __importStar(require("./mqttBase"));
 const usedResources_1 = require("./usedResources");
+/** A connection must log in within this time, also if the timeout of the settings is longer or off */
+const LOGIN_TIMEOUT_MS = 30_000;
+/** Type of the login packet, the upper 4 bits of the first byte */
+const CONNECT = 1;
+/** Maximal size of the login packet (CONNECT) in bytes, the same limit as in Mosquitto. Tasmota sends a few hundred */
+const MAX_LOGIN_SIZE = 100_000;
+/** The parser needs much more time and memory for a packet in many small parts. Devices send the login in one or two */
+const MAX_LOGIN_PARTS = 1000;
+/** Connections which may wait for their login at the same time */
+const MAX_PENDING_LOGINS = 500;
+/** Clients which get their own warning about a failed login. If there are more, they share one */
+const MAX_LOGIN_WARNINGS = 100;
+/** A client ID can have up to 64 KB, that is too much for the log */
+const MAX_LOGGED_ID_LENGTH = 64;
 /**
  * MQTT Server constructor
  */
@@ -53,6 +67,10 @@ class MQTTServer extends mqttBase_1.default {
     resendTimer = null;
     /** MQTTS: the server uses TLS (#529) */
     secure;
+    /** Connections which have not logged in yet, the oldest one first. The key is the address and port of the client */
+    pendingLogins = new Map();
+    /** The instance stops, no new connections are accepted */
+    stopping = false;
     /**
      * @param adapter the adapter
      * @param certificates certificates for MQTTS (TLS), without them the server uses plain MQTT
@@ -61,7 +79,13 @@ class MQTTServer extends mqttBase_1.default {
         super(adapter);
         this.secure = !!certificates;
         this.server = certificates
-            ? (0, node_tls_1.createServer)({ key: certificates.key, cert: certificates.cert, ca: certificates.ca || undefined })
+            ? (0, node_tls_1.createServer)({
+                key: certificates.key,
+                cert: certificates.cert,
+                ca: certificates.ca || undefined,
+                // a bit earlier than the limit for the login, so "tlsClientError" can tell the address
+                handshakeTimeout: LOGIN_TIMEOUT_MS - 1000,
+            })
             : new node_net_1.Server();
         if (this.config.timeout === undefined) {
             this.config.timeout = 300;
@@ -73,22 +97,28 @@ class MQTTServer extends mqttBase_1.default {
             // E.g. a device without TLS (SetOption103 0) or one which rejects the certificate. It retries
             // every few seconds, so this is reported only once per hour
             this.server.on('tlsClientError', (err, socket) => {
+                if (this.stopping) {
+                    return;
+                }
                 const address = socket.remoteAddress || 'unknown address';
-                this.warnRepeated(`tls ${address}`, `TLS connection from ${address} failed: ${err.message}. The device must use TLS (Tasmota: SetOption103 1)`);
+                this.warnLogin('tls', address, `TLS connection from ${address} failed: ${err.message}. The device must use TLS (Tasmota: SetOption103 1)`);
                 socket.destroy();
             });
         }
+        // with TLS this includes the time for the handshake
+        this.server.on('connection', (socket) => this.waitForLogin(socket));
         // With TLS, "connection" delivers the still encrypted socket, the MQTT stream is the one after the handshake
         this.server.on(this.secure ? 'secureConnection' : 'connection', (stream) => {
-            if (this.secure) {
-                // a later TLS problem of this address is reported at once again
-                delete this.repeatedWarnings[`tls ${stream.remoteAddress || 'unknown address'}`];
-            }
             const client = (0, mqtt_connection_1.default)(stream);
             // Store unique connection identifier
             client.__secret = `${Date.now()}_${Math.round(Math.random() * 10000)}`;
+            this.checkLoginPacket(stream);
             // client connected
             client.on('connect', async (options) => {
+                if (stream.destroyed) {
+                    // refused or closed while the packet was read
+                    return;
+                }
                 if (client.id !== undefined) {
                     // only one CONNECT is allowed for a connection [MQTT-3.1.0-2]
                     await this.clientClose(client, 'second CONNECT');
@@ -109,9 +139,13 @@ class MQTTServer extends mqttBase_1.default {
                         return;
                     }
                     // a later wrong password is reported at once again
-                    delete this.repeatedWarnings[`auth ${client.id}`];
+                    delete this.repeatedWarnings[`auth ${this.shortenId(client.id)}`];
                 }
+                // a later TLS problem of this address is reported at once again
+                delete this.repeatedWarnings[`tls ${stream.remoteAddress}`];
                 client._accepted = true;
+                // with TLS, "stream" is the decrypted one with the same address and port
+                this.forgetLogin(this.getConnectionKey(stream));
                 this.mappingClients[client.iobId] = client.id;
                 // get possible an old client
                 const oldClient = this.clients[client.id];
@@ -394,15 +428,150 @@ class MQTTServer extends mqttBase_1.default {
         }
         return true;
     }
+    getConnectionKey(socket) {
+        return `${socket.remoteAddress} port ${socket.remotePort}`;
+    }
+    /**
+     * Limits the time and the number of the connections without a login
+     *
+     * @param socket the new connection, with TLS the encrypted one
+     */
+    waitForLogin(socket) {
+        if (this.stopping) {
+            socket.destroy();
+            return;
+        }
+        const address = socket.remoteAddress;
+        if (!address) {
+            // The client is already gone. The socket closes by itself after the received data was read
+            return;
+        }
+        const key = this.getConnectionKey(socket);
+        const previous = this.pendingLogins.get(key);
+        if (previous) {
+            // the client can only use the same port again if this connection does not exist anymore
+            this.refuseConnection(key, previous.socket, 'replaced by a new one');
+        }
+        if (this.pendingLogins.size >= MAX_PENDING_LOGINS) {
+            this.closeWaitingConnection();
+        }
+        this.pendingLogins.set(key, {
+            socket,
+            address,
+            timer: this.adapter.setTimeout(() => this.refuseConnection(key, socket, `no login within ${LOGIN_TIMEOUT_MS / 1000} seconds`), LOGIN_TIMEOUT_MS),
+        });
+        socket.on('close', () => this.pendingLogins.get(key)?.socket === socket && this.forgetLogin(key));
+    }
+    /**
+     * Too many connections wait for their login: closes the oldest one of the address with the most of them. So a
+     * single client which opens a lot of connections does not take the place of the devices
+     */
+    closeWaitingConnection() {
+        const counts = new Map();
+        let most = '';
+        for (const { address } of this.pendingLogins.values()) {
+            counts.set(address, (counts.get(address) || 0) + 1);
+            if (counts.get(address) > (counts.get(most) || 0)) {
+                most = address;
+            }
+        }
+        this.warnRepeated('logins', `More than ${MAX_PENDING_LOGINS} connections wait for their login, ${counts.get(most)} of them from ${most}. The oldest ones are closed`);
+        for (const [key, { address, socket }] of this.pendingLogins) {
+            if (address === most) {
+                this.refuseConnection(key, socket, 'too many connections without login');
+                return;
+            }
+        }
+    }
+    forgetLogin(key) {
+        this.adapter.clearTimeout(this.pendingLogins.get(key)?.timer);
+        this.pendingLogins.delete(key);
+    }
+    refuseConnection(key, socket, reason) {
+        this.adapter.log.debug(`Connection from ${key} closed: ${reason}`);
+        this.forgetLogin(key);
+        socket.destroy();
+    }
+    /**
+     * Checks the type, the size and the number of parts of the first packet. The type and the size are in its first
+     * bytes. The parser would collect the data of any packet up to 256 MB
+     *
+     * @param stream the new connection, with TLS the decrypted one
+     */
+    checkLoginPacket(stream) {
+        const key = this.getConnectionKey(stream);
+        // type of the packet and up to 4 bytes with the length of the rest: 7 bits per byte, the highest bit tells
+        // that there is one more
+        const header = [];
+        let size = Infinity;
+        let received = 0;
+        let parts = 0;
+        // This listener is added before the one of the parser, so it gets the data first
+        const onData = (chunk) => {
+            for (const byte of chunk) {
+                if (size !== Infinity) {
+                    break;
+                }
+                header.push(byte);
+                if (header.length === 5 || (header.length > 1 && byte < 0x80)) {
+                    size = header.slice(1).reduce((sum, value, i) => sum + (value & 0x7f) * 128 ** i, 0);
+                }
+            }
+            received += chunk.length;
+            parts++;
+            const isComplete = received >= header.length + size;
+            let reason = '';
+            if (header[0] >> 4 !== CONNECT) {
+                reason = 'the first packet is not a login';
+            }
+            else if (size !== Infinity && size > MAX_LOGIN_SIZE) {
+                reason = 'the login packet is too large';
+            }
+            else if (!isComplete && parts >= MAX_LOGIN_PARTS) {
+                reason = 'the login packet has too many parts';
+            }
+            if (reason) {
+                this.refuseConnection(key, stream, reason);
+            }
+            if (reason || isComplete) {
+                stream.off('data', onData);
+            }
+        };
+        stream.on('data', onData);
+    }
+    /** The client ID for the log and the warnings */
+    shortenId(clientId) {
+        return clientId.length > MAX_LOGGED_ID_LENGTH ? `${clientId.slice(0, MAX_LOGGED_ID_LENGTH)}...` : clientId;
+    }
     /**
      * Warns about a client with a wrong user or password. A device retries every few seconds, so the
      * warning is repeated only once per hour with the number of attempts, the other attempts are
      * logged as debug (#548)
      */
     warnAuthFailure(clientId) {
-        this.warnRepeated(`auth ${clientId}`, `Client [${clientId}] has invalid password or username`);
+        const id = this.shortenId(clientId);
+        this.warnLogin('auth', id, `Client [${id}] has invalid password or username`);
+    }
+    /**
+     * Warns once per hour about every client whose login has failed. Many different ones share one warning, so they
+     * cannot fill the log and the memory
+     *
+     * @param type "auth" or "tls"
+     * @param id client ID or address
+     * @param text the warning
+     */
+    warnLogin(type, id, text) {
+        let key = `${type} ${id}`;
+        const now = Date.now();
+        const warned = Object.entries(this.repeatedWarnings).filter(([k, { lastWarning }]) => k.startsWith(`${type} `) && now - lastWarning < mqttBase_1.WARN_INTERVAL);
+        if (!this.repeatedWarnings[key] && warned.length >= MAX_LOGIN_WARNINGS) {
+            key = type;
+            text = `More than ${MAX_LOGIN_WARNINGS} different clients could not log in. The last one: ${text}`;
+        }
+        this.warnRepeated(key, text);
     }
     async destroy() {
+        this.stopping = true;
         if (this.resendTimer) {
             this.adapter.clearInterval(this.resendTimer);
             this.resendTimer = null;
@@ -412,6 +581,9 @@ class MQTTServer extends mqttBase_1.default {
                 await this.setAlive(this.clients[id].iobId, false);
             }
             await this.adapter.setStateAsync('info.connection', '', true);
+            for (const [key, { socket }] of this.pendingLogins) {
+                this.refuseConnection(key, socket, 'the instance stops');
+            }
             // to release all resources
             return new Promise(resolve => this.server.close(() => resolve()));
         }
