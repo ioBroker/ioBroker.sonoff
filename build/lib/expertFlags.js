@@ -41,7 +41,8 @@ exports.isRarelyUsed = isRarelyUsed;
 exports.expertChanges = expertChanges;
 /*
  * A state gets `common.expert`, so admin shows it only in expert mode, if it is rarely needed (see {@link RARELY_USED})
- * and the type-detector does not use it for a device. All other states have no `common.expert`.
+ * and the type-detector does not use it for a device. All other states have no `common.expert`. A state the user has
+ * set `common.expert` to `false` for stays visible.
  *
  * That the type-detector does not use a state is not enough to hide it (#670): it finds every device type only once
  * per channel, so it leaves out e.g. all relays but one, the second temperature sensor or the energy counters.
@@ -235,7 +236,7 @@ function isRarelyUsed(id) {
 }
 /**
  * The states of one group whose `common.expert` is wrong: missing at a rarely needed state the type-detector does not
- * use, or set at another one
+ * use, or set at another one. `false` is the choice of the user and never changed
  *
  * @param objects the objects of the group (see {@link groupObjects}), keyed by their full ID
  */
@@ -247,7 +248,9 @@ function expertChanges(objects) {
             continue;
         }
         const expert = isRarelyUsed(id) && !used.has(id);
-        if (expert !== !!obj.common?.expert) {
+        // the type allows only `true`, but a user can enter `false` in the object editor
+        const current = obj.common?.expert;
+        if (current !== false && expert !== !!current) {
             changes.push({ id, expert });
         }
     }
@@ -333,7 +336,7 @@ class ExpertFlags {
                             hidden++;
                         }
                         else {
-                            // `expert` is `true` or absent: extendObject cannot remove it
+                            // extendObject cannot remove an attribute
                             const obj = await this.adapter.getForeignObjectAsync(id);
                             if (obj?.common?.expert) {
                                 delete obj.common.expert;

@@ -219,6 +219,21 @@ describe('Expert flag of the states', () => {
         assert.ok(!changed(group, POW, true).includes('Heap'));
     });
 
+    it('keeps the flag the user has set to false', async () => {
+        const objects = installation();
+        objects[`${POW}.Heap`].common.expert = false;
+        objects[`${POW}.POWER`].common.expert = false;
+        const adapter = createAdapter(objects);
+        await new ExpertFlags(adapter).check();
+
+        const ids = adapter.written.map(({ id }) => id);
+        assert.ok(ids.includes(`${POW}.Wifi_BSSId`));
+        assert.ok(!ids.includes(`${POW}.Heap`));
+        assert.ok(!ids.includes(`${POW}.POWER`));
+        assert.strictEqual(objects[`${POW}.Heap`].common.expert, false);
+        assert.strictEqual(objects[`${POW}.POWER`].common.expert, false);
+    });
+
     it('writes only the wrong flags, and removes the flag of a used state', async () => {
         const objects = installation();
         objects[`${POW}.POWER`].common.expert = true;
