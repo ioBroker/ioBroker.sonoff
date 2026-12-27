@@ -292,8 +292,7 @@
         "name": "List of connected clients",
         "type": "string",
         "read": true,
-        "write": false,
-        "expert": true
+        "write": false
       },
       "native": {}
     }

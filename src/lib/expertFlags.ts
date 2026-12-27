@@ -1,9 +1,9 @@
 /*
- * Every state the type-detector does not use for a device gets `common.expert`, so admin shows it only in expert
- * mode; a state it uses has no `common.expert`.
+ * A state gets `common.expert`, so admin shows it only in expert mode, if it is rarely needed (see {@link RARELY_USED})
+ * and the type-detector does not use it for a device. All other states have no `common.expert`.
  *
- * The type-detector is what visualisations, ioBroker.devices, matter, the device manager and the like see of an
- * adapter. A state it does not take into any device is of interest only to someone who knows the device in depth.
+ * That the type-detector does not use a state is not enough to hide it (#670): it finds every device type only once
+ * per channel, so it leaves out e.g. all relays but one, the second temperature sensor or the energy counters.
  *
  * The detection runs for every channel, device or folder that holds states, and sees the whole device: the
  * type-detector looks for indicators such as UNREACH, LOWBAT or RSSI in the device of a detected channel.
@@ -15,6 +15,31 @@ import ChannelDetector, { Types } from '@iobroker/type-detector';
  * role filter, so with it counted no state would ever be "unused".
  */
 const NOT_A_USE: string[] = [Types.info, Types.unknown];
+
+/**
+ * States hardly anyone needs: internals of the firmware, details of the network, and commands and settings that can
+ * cut off or damage the device. A state that is not listed is always visible, so in doubt do not add it.
+ *
+ * The names are the ones of {@link stateName}: the same with and without "Create object tree".
+ */
+const RARELY_USED: RegExp[] = [
+    // info.deviceManager: the channel between dm-utils and the GUI of the device manager, hidden by dm-utils itself
+    /^deviceManager$/,
+    // internals of the firmware in every STATE telegram; "Uptime" is the readable form of "UptimeSec"
+    /^(Heap|LoadAvg|MqttCount|Sleep|SleepMode|UptimeSec|LedTable)$/,
+    /^Berry_(HeapUsed|Objects)$/,
+    // time of the telegram, the same as the timestamp of the states
+    /^Time$/,
+    // SSId, RSSI and Signal stay visible
+    /^Wifi_(AP|BSSId|Channel|Mode|LinkCount|Downtime)$/,
+    // Module, Version, Hardware, Hostname, IPAddress, Mac and RestartReason stay visible
+    /^INFO_(BuildDateTime|Core|SDK|CpuFrequency|Gateway|Subnetmask|DNSServer\d|IP6Global|IP6Local)$/,
+    /^INFO_(HTTP_API|Webserver|WifiConfig|WifiPower)$/,
+    // any command, and the ones that restart, reset or flash the device
+    /^(Backlog|Restart|Reset|Upgrade|OtaUrl)$/,
+    // credentials and settings that can cut off the device, from the answers to commands (stat/RESULT)
+    /^(Mqtt(Host|Port|User|Password|Client)|WebPassword|Password\d?|SSId\d|SetOption\d+|GPIO\d+)$/,
+];
 
 /** The check runs X ms after the first change of objects, so a burst of new objects is one run */
 const CHECK_DELAY_MS = 5_000;
@@ -168,7 +193,34 @@ export function usedStateIds(objects: Record<string, ioBroker.Object>): Set<stri
 }
 
 /**
- * The states of one group whose `common.expert` does not match their use by the type-detector
+ * The name of a state within its device, without the telegram it came with: "Wifi_Channel" for
+ * `sonoff.0.dev.Wifi_Channel` and `sonoff.0.dev.STATE.Wifi.Channel`. Only INFO stays in the name: "INFO_Version" for
+ * `sonoff.0.dev.INFO.Version` and `sonoff.0.dev.INFO.Info1_Version`.
+ *
+ * @param id full ID of the state
+ */
+function stateName(id: string): string {
+    return id
+        .split('.')
+        .slice(3)
+        .join('_')
+        .replace(/^(STATE|SENSOR|RESULT|ENERGY|MARGINS|SWITCH|WAKEUP)_/, '')
+        .replace(/^INFO_Info\d_/, 'INFO_');
+}
+
+/**
+ * Is it a state that hardly anyone needs?
+ *
+ * @param id full ID of the state
+ */
+export function isRarelyUsed(id: string): boolean {
+    const name = stateName(id);
+    return RARELY_USED.some(pattern => pattern.test(name));
+}
+
+/**
+ * The states of one group whose `common.expert` is wrong: missing at a rarely needed state the type-detector does not
+ * use, or set at another one
  *
  * @param objects the objects of the group (see {@link groupObjects}), keyed by their full ID
  */
@@ -180,7 +232,7 @@ export function expertChanges(objects: Record<string, ioBroker.Object>): ExpertC
         if (obj.type !== 'state') {
             continue;
         }
-        const expert = !used.has(id);
+        const expert = isRarelyUsed(id) && !used.has(id);
         if (expert !== !!obj.common?.expert) {
             changes.push({ id, expert });
         }
@@ -190,7 +242,7 @@ export function expertChanges(objects: Record<string, ioBroker.Object>): ExpertC
 }
 
 /**
- * Keeps `common.expert` of the states of an instance in line with their use by the type-detector: checks all of
+ * Keeps `common.expert` of the states of an instance up to date (see {@link expertChanges}): checks all of
  * them at start, and again after objects were created, deleted or changed in what the type-detector looks at.
  * Only states whose flag is wrong are written.
  */
@@ -297,7 +349,7 @@ export class ExpertFlags {
 
         if (hidden || shown) {
             this.adapter.log.info(
-                `States not used by the type-detector are visible in expert mode only: ${hidden} state(s) hidden, ${shown} shown again`,
+                `Rarely used states are visible in expert mode only: ${hidden} state(s) hidden, ${shown} shown again`,
             );
         }
         if (this.again && !this.stopped) {

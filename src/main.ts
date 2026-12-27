@@ -24,7 +24,7 @@ export class SonoffAdapter extends Adapter {
     declare config: SonoffAdapterConfig;
     server: MQTTBase | null = null;
     deviceManagement: SonoffDeviceManagement | null = null;
-    /** Hides the states the type-detector does not use (`common.expert`) */
+    /** Shows the rarely used states only in expert mode (`common.expert`) */
     private expertFlags: ExpertFlags | null = null;
     /** Stops watching the credential from the central storage */
     private unsubscribeCredentials: (() => Promise<void>) | null = null;
