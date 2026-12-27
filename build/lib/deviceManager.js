@@ -1253,8 +1253,10 @@ class SonoffDeviceManagement extends dm_utils_1.DeviceManagement {
         let upgradeCleared = false;
         const clearUpgrade = () => {
             if (!upgradeCleared) {
-                upgradeCleared = true;
-                this.adapter.server?.sendCommand(shortDeviceId, 'Upgrade', '', true);
+                // without connection to the external broker it is not sent, so it is tried again at the end
+                const sent = !!this.adapter.server?.sendCommand(shortDeviceId, 'Upgrade', '', true);
+                const { useExternalBroker, externalBrokerUrl } = this.adapter.config;
+                upgradeCleared = sent || !useExternalBroker || !externalBrokerUrl;
             }
         };
         // "Upgrade" is only stored if objects are created from RESULT, it tells e.g. from where the

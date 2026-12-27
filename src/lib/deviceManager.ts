@@ -1409,8 +1409,10 @@ export default class SonoffDeviceManagement extends DeviceManagement<SonoffAdapt
         let upgradeCleared = false;
         const clearUpgrade = (): void => {
             if (!upgradeCleared) {
-                upgradeCleared = true;
-                this.adapter.server?.sendCommand(shortDeviceId, 'Upgrade', '', true);
+                // without connection to the external broker it is not sent, so it is tried again at the end
+                const sent = !!this.adapter.server?.sendCommand(shortDeviceId, 'Upgrade', '', true);
+                const { useExternalBroker, externalBrokerUrl } = this.adapter.config;
+                upgradeCleared = sent || !useExternalBroker || !externalBrokerUrl;
             }
         };
 

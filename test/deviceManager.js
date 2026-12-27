@@ -215,6 +215,75 @@ describe('Device manager', function () {
         await bridge.destroy();
     });
 
+    it('removes the update command at the end if the connection to the broker was lost', async () => {
+        const { adapter, bridge, client, send } = setup();
+        await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_123456"}}');
+        await send('stat/kitchen/STATUS2', '{"StatusFWR":{"Version":"14.2.0(tasmota)"}}');
+
+        const dm = new SonoffDeviceManagement(adapter);
+        dm.setLatestFirmware('15.0.1');
+        const devices = [];
+        await dm.loadDevices({ addDevice: device => devices.push(device), setTotalDevices: () => {} });
+        const update = devices[0].actions.find(action => action.id === ACTIONS.UPDATE);
+        const context = {
+            showMessage: async () => {},
+            openProgress: async () => ({ update: async () => {}, close: async () => {} }),
+        };
+        const running = update.handler(DEVICE, context);
+        await delay(100);
+
+        client.published.length = 0;
+        client.emit('close');
+        await bridge.queue;
+        dm.onStateChange(`${DEVICE}.alive`, adapter.states[`${DEVICE}.alive`]);
+        assert.strictEqual(adapter.states[`${DEVICE}.alive`].val, false);
+        // the progress is checked every 2 seconds
+        await delay(2500);
+        assert.deepStrictEqual(client.published, []);
+
+        client.emit('connect');
+        await send('stat/kitchen/STATUS2', '{"StatusFWR":{"Version":"15.0.1(tasmota)"}}');
+        dm.onStateChange(`${DEVICE}.INFO.Version`, adapter.states[`${DEVICE}.INFO.Version`]);
+        await running;
+        await delay(10);
+        assert.deepStrictEqual(client.published, [{ topic: 'cmnd/kitchen/Upgrade', payload: '', retain: true }]);
+
+        await bridge.destroy();
+    });
+
+    it('removes the update command only once with the built-in server, which has no connection to a broker', async () => {
+        const { adapter, bridge, send } = setup();
+        await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_123456"}}');
+        await send('stat/kitchen/STATUS2', '{"StatusFWR":{"Version":"14.2.0(tasmota)"}}');
+
+        const dm = new SonoffDeviceManagement(adapter);
+        dm.setLatestFirmware('15.0.1');
+        const devices = [];
+        await dm.loadDevices({ addDevice: device => devices.push(device), setTotalDevices: () => {} });
+        const update = devices[0].actions.find(action => action.id === ACTIONS.UPDATE);
+
+        const payloads = [];
+        adapter.config.useExternalBroker = false;
+        // the device restarts, so the built-in server does not know it at the moment
+        adapter.server = { sendCommand: (id, command, payload) => payloads.push(payload) && payload === '1' };
+        const running = update.handler(DEVICE, {
+            showMessage: async () => {},
+            openProgress: async () => ({ update: async () => {}, close: async () => {} }),
+        });
+        await send('tele/kitchen/LWT', 'Offline');
+        dm.onStateChange(`${DEVICE}.alive`, adapter.states[`${DEVICE}.alive`]);
+        // the progress is checked every 2 seconds
+        await delay(2500);
+        assert.deepStrictEqual(payloads, ['1', '']);
+
+        await send('stat/kitchen/STATUS2', '{"StatusFWR":{"Version":"15.0.1(tasmota)"}}');
+        dm.onStateChange(`${DEVICE}.INFO.Version`, adapter.states[`${DEVICE}.INFO.Version`]);
+        await running;
+        assert.deepStrictEqual(payloads, ['1', '']);
+
+        await bridge.destroy();
+    });
+
     // After the update the device only sends INFO1, which is "INFO.Info1.Version" with "Create object tree".
     // That must finish the update, and "INFO.Version" (STATUS2) has to be requested again
     it('detects the new version from INFO1 with "Create object tree"', async () => {
