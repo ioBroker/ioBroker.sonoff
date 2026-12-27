@@ -1,4 +1,4 @@
-import types from './datapoints';
+import types, { autoLegacyRoles, legacyRoles } from './datapoints';
 
 export interface ShortenedState {
     /** ID of the state with the shortened name */
@@ -62,12 +62,18 @@ export async function findShortenedStates(adapter: ioBroker.Adapter): Promise<Sh
             const definition = types[key];
             const common = obj.common;
             const expected = `${id.substring(0, dot)}.${path}_${key}`;
+            // A shortened state is not updated anymore, so it can still have the role of an older version. The roles of
+            // the automatically created states say nothing: "Wind_Direction" is not a shortened "Shutter1_Direction"
+            const roles = [
+                definition.role,
+                ...(legacyRoles[key] || []).filter(role => role !== 'state' && !autoLegacyRoles.includes(role)),
+            ];
 
             // Either the state with the correct name exists already, or the state was created
             // from exactly this data point - otherwise it is a state of the device itself
             if (
                 objects[expected] ||
-                (common.type === definition.type && common.role === definition.role && common.unit === definition.unit)
+                (common.type === definition.type && roles.includes(common.role) && common.unit === definition.unit)
             ) {
                 found.push({ id, expected });
                 break;

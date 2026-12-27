@@ -5,6 +5,7 @@
 'use strict';
 
 const assert = require('node:assert');
+const { ChannelDetector } = require('@iobroker/type-detector');
 const { setup, delay } = require('./lib/mqttMock');
 
 describe('MQTT bridge (external broker)', function () {
@@ -247,6 +248,77 @@ describe('MQTT bridge (external broker)', function () {
         assert.strictEqual(common('POWER')?.role, 'switch.light', 'the role set by the user must be kept');
         // "switch.power" is detected neither as light nor as socket
         assert.strictEqual(common('POWER1')?.role, 'switch');
+
+        await bridge.destroy();
+    });
+
+    for (const OBJ_TREE of [false, true]) {
+        const energy = OBJ_TREE ? 'SENSOR.ENERGY.' : 'ENERGY_';
+        const gas = OBJ_TREE ? 'SENSOR.Gas.' : 'Gas_';
+
+        it(`updates the roles of the energy counters (OBJ_TREE: ${OBJ_TREE})`, async () => {
+            const { adapter, bridge, send } = setup({ OBJ_TREE });
+            await send('stat/plug/STATUS6', '{"StatusMQT":{"MqttClient":"plug"}}');
+            // [name, role of an older version, role after the update]
+            const counters = [
+                [`${energy}Total`, 'value.power.consumption', 'value.energy.consumed'],
+                [`${energy}Today`, 'value.energy.consumed', 'value.energy'],
+                [`${energy}Yesterday`, 'value.mine', 'value.mine'],
+                [`${energy}ExportActive`, 'value.power.produced', 'value.energy.produced'],
+                [`${energy}TodaySumExport`, 'value.power.produced', 'value.energy.produced'],
+                // up to version 3.2, the type-detector did not find it as the power
+                [`${energy}Power`, 'value.power.consumption', 'value.power'],
+                [`${gas}Total_in`, 'value.power.consumption', 'value.energy.consumed'],
+                // up to version 3.1
+                [`${gas}Total_out`, 'value.power.consumption', 'value.energy.produced'],
+            ];
+            for (const [name, role] of counters) {
+                const id = `sonoff.0.plug.${name}`;
+                const unit = name.startsWith(gas) ? 'm³' : name.endsWith('Power') ? 'W' : 'kWh';
+                adapter.objects[id] = {
+                    _id: id,
+                    type: 'state',
+                    common: { name: id, type: 'number', role, read: true, write: false, unit },
+                    native: {},
+                };
+            }
+
+            await send('stat/plug/POWER', 'ON');
+            await send(
+                'tele/plug/SENSOR',
+                '{"ENERGY":{"Total":3.1,"Yesterday":1.2,"Today":0.5,"Power":10,"ExportActive":1,"TodaySumExport":0.1},"Gas":{"Total_in":100.5,"Total_out":1}}',
+            );
+
+            for (const [name, , role] of counters) {
+                assert.strictEqual(adapter.objects[`sonoff.0.plug.${name}`].common.role, role, name);
+            }
+            // the unit set by the user is kept
+            assert.strictEqual(adapter.objects[`sonoff.0.plug.${gas}Total_in`].common.unit, 'm³');
+            assert.strictEqual(adapter.objects[`sonoff.0.plug.${energy}Total`].common.unit, 'kWh');
+
+            await bridge.destroy();
+        });
+    }
+
+    it('finds the total counter and the power of a plug of an older version', async () => {
+        const { adapter, bridge, send } = setup();
+        await send('stat/plug/STATUS6', '{"StatusMQT":{"MqttClient":"plug"}}');
+        // plug of an older version
+        for (const name of ['Power', 'Today', 'Total', 'Yesterday']) {
+            const id = `sonoff.0.plug.ENERGY_${name}`;
+            // Today and Yesterday have another role since version 5.0
+            const role = name.endsWith('day') ? 'value.energy.consumed' : 'value.power.consumption';
+            const common = { name, type: 'number', role, read: true, write: false };
+            adapter.objects[id] = { _id: id, type: 'state', common, native: {} };
+        }
+        await send('stat/plug/POWER', 'ON');
+        await send('tele/plug/SENSOR', '{"ENERGY":{"Total":3.1,"Yesterday":1.2,"Today":0.5,"Power":10}}');
+
+        const controls = new ChannelDetector().detect({ objects: adapter.objects, id: 'sonoff.0.plug' });
+        const socket = controls.find(control => control.type === 'socket');
+        const getId = name => socket.states.find(state => state.name === name).id;
+        assert.strictEqual(getId('CONSUMPTION'), 'sonoff.0.plug.ENERGY_Total');
+        assert.strictEqual(getId('ELECTRIC_POWER'), 'sonoff.0.plug.ENERGY_Power');
 
         await bridge.destroy();
     });
