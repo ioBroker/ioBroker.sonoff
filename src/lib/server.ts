@@ -5,9 +5,6 @@ import mqtt from 'mqtt-connection';
 import MQTTBase, { FORBIDDEN_CHARS, type MQTTClient, type MQTTPacket, type MQTTPacketStored } from './mqttBase';
 import { findPortHolders, registerTcpPort } from './usedResources';
 
-/** A device with a wrong password retries every few seconds: warn about it only once per hour */
-const AUTH_WARN_INTERVAL = 3_600_000;
-
 /**
  * MQTT Server constructor
  */
@@ -25,8 +22,6 @@ export default class MQTTServer extends MQTTBase {
     } = {};
     private resending = false;
     private resendTimer: ioBroker.Interval | null | undefined = null;
-    /** Repeated problems (wrong password, failed TLS handshake): time of the last warning and the attempts since */
-    private repeatedWarnings: { [key: string]: { lastWarning: number; attempts: number } } = {};
     /** MQTTS: the server uses TLS (#529) */
     private readonly secure: boolean;
 
@@ -458,34 +453,6 @@ export default class MQTTServer extends MQTTBase {
      */
     private warnAuthFailure(clientId: string): void {
         this.warnRepeated(`auth ${clientId}`, `Client [${clientId}] has invalid password or username`);
-    }
-
-    /**
-     * Warns about a problem which a device repeats again and again, e.g. on every connection attempt: only
-     * once per hour with the number of attempts, the other attempts are logged as debug
-     *
-     * @param key what and who, e.g. "auth DVES_123456"
-     * @param text the warning
-     */
-    private warnRepeated(key: string, text: string): void {
-        const now = Date.now();
-        const repeated = this.repeatedWarnings[key];
-        if (repeated && now - repeated.lastWarning < AUTH_WARN_INTERVAL) {
-            repeated.attempts++;
-            this.adapter.log.debug(text);
-            return;
-        }
-
-        const attempts = repeated?.attempts ? ` (${repeated.attempts} more attempts since the last warning)` : '';
-        this.adapter.log.warn(`${text}${attempts}. Further attempts are logged as debug for one hour`);
-
-        // forget the ones which did not try again, so random client IDs do not fill the memory
-        for (const id in this.repeatedWarnings) {
-            if (now - this.repeatedWarnings[id].lastWarning >= AUTH_WARN_INTERVAL) {
-                delete this.repeatedWarnings[id];
-            }
-        }
-        this.repeatedWarnings[key] = { lastWarning: now, attempts: 0 };
     }
 
     async destroy(): Promise<void> {
