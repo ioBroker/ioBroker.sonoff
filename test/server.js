@@ -124,6 +124,223 @@ describe('MQTT client reachability list', function () {
     });
 });
 
+describe('Queue of the received values', function () {
+    this.timeout(5000);
+
+    const HOUR = 'Further attempts are logged as debug for one hour';
+
+    function setup(OBJ_TREE = false) {
+        const adapter = createAdapter({ defaultQoS: 0, TELE_SENSOR: true, TELE_STATE: true, OBJ_TREE });
+        const warnings = [];
+        adapter.log.warn = text => warnings.push(text);
+        const broker = new MQTTBase(adapter);
+        broker.sendState2Client = () => {};
+        const send = async (id, topic, payload) => {
+            broker.clients[id] ||= { id, iobId: id, stream: { remoteAddress: '127.0.0.1', remotePort: 12345 } };
+            await broker.receivedTopic({ topic, payload: Buffer.from(payload) }, broker.clients[id]);
+            await delay(50);
+        };
+        return { adapter, broker, send, warnings };
+    }
+
+    function task(name) {
+        const id = `sonoff.0.device.${name}`;
+        return { id, data: { _id: id, type: 'state', common: { name, type: 'number', role: 'value' }, native: {} } };
+    }
+
+    it('processes every value once if new ones arrive just when the queue got empty', async () => {
+        const { adapter, broker } = setup();
+        const written = [];
+        adapter.setForeignStateAsync = async (id, val) => {
+            const name = id.split('.').pop();
+            written.push(`${name}=${val}`);
+            if (name === 'A') {
+                // called after "A" was removed from the queue, but before the queue is checked again
+                setImmediate(() => ['B', 'C', 'D', 'E'].forEach((next, i) => broker.updateState(task(next), i + 2)));
+            } else {
+                await delay(5);
+            }
+        };
+
+        broker.updateState(task('A'), 1);
+        await delay(100);
+
+        assert.deepStrictEqual(written, ['A=1', 'B=2', 'C=3', 'D=4', 'E=5']);
+    });
+
+    it('stores the values in the order of the messages, also of plain topics', async () => {
+        const { adapter, broker } = setup();
+        const written = [];
+        // the mock uses it for all writes
+        const setState = adapter.setForeignStateAsync;
+        adapter.setForeignStateAsync = async (id, val, ack) => {
+            if (id.endsWith('.POWER1')) {
+                written.push(val);
+            }
+            return setState(id, val, ack);
+        };
+        broker.clients.plug = { id: 'plug', iobId: 'plug' };
+        adapter.states['sonoff.0.plug.alive'] = { val: true };
+
+        // Tasmota reports every switching twice, here two times in quick succession and as the first messages
+        for (const val of ['ON', 'OFF']) {
+            for (const [topic, payload] of [
+                ['stat/plug/RESULT', `{"POWER1":"${val}"}`],
+                ['stat/plug/POWER1', val],
+            ]) {
+                void broker.receivedTopic({ topic, payload: Buffer.from(payload) }, broker.clients.plug);
+            }
+        }
+        await delay(50);
+
+        assert.deepStrictEqual(written, [true, true, false, false]);
+    });
+
+    it('stores the last POWER, also from STATE with "Create object tree"', async () => {
+        const { adapter, broker } = setup(true);
+        broker.clients.lamp = { id: 'lamp', iobId: 'lamp' };
+        adapter.states['sonoff.0.lamp.alive'] = { val: true };
+
+        for (const [topic, payload] of [
+            ['stat/lamp/POWER', 'ON'],
+            ['tele/lamp/SENSOR', '{"ENERGY":{"Power":12,"Voltage":230,"Current":0.05}}'],
+            ['stat/lamp/POWER', 'OFF'],
+            ['tele/lamp/STATE', '{"POWER":"ON"}'],
+        ]) {
+            void broker.receivedTopic({ topic, payload: Buffer.from(payload) }, broker.clients.lamp);
+        }
+        await delay(50);
+
+        assert.strictEqual(adapter.states['sonoff.0.lamp.POWER'].val, true);
+    });
+
+    it('goes on with the other values and devices after a failed write', async () => {
+        const { adapter, send, warnings } = setup();
+        const setState = adapter.setForeignStateAsync;
+        let failures = 2;
+        adapter.setForeignStateAsync = async (id, val, ack) => {
+            if (failures && id.endsWith('.ENERGY_Voltage')) {
+                failures--;
+                throw new Error('Connection is closed.');
+            }
+            return setState(id, val, ack);
+        };
+        const telegram = '{"ENERGY":{"Power":12,"Voltage":230,"Current":0.05}}';
+
+        // a failure which is repeated with every telegram must not flood the log
+        await send('plug', 'tele/plug/SENSOR', telegram);
+        await send('plug', 'tele/plug/SENSOR', telegram);
+        assert.strictEqual(failures, 0);
+        assert.deepStrictEqual(warnings, [
+            `Cannot process "sonoff.0.plug.ENERGY_Voltage": Connection is closed. ${HOUR}`,
+        ]);
+        assert.strictEqual(adapter.states['sonoff.0.plug.ENERGY_Current'].val, 0.05);
+
+        await send('lamp', 'stat/lamp/POWER', 'ON');
+        assert.strictEqual(adapter.states['sonoff.0.lamp.POWER'].val, true);
+
+        await send('plug', 'tele/plug/SENSOR', telegram);
+        assert.strictEqual(adapter.states['sonoff.0.plug.ENERGY_Voltage'].val, 230);
+        assert.strictEqual(warnings.length, 1, warnings.join('\n'));
+    });
+
+    it('goes on if the value of a plain topic cannot be written', async () => {
+        const { adapter, send, warnings } = setup();
+        const setState = adapter.setStateAsync;
+        adapter.setStateAsync = async (id, val, ack) => {
+            if (id === 'sonoff.0.lamp.POWER' && val) {
+                throw new Error('Connection is closed.');
+            }
+            return setState(id, val, ack);
+        };
+
+        // must not end in an unhandled rejection, js-controller stops the adapter for that
+        await send('lamp', 'stat/lamp/POWER', 'ON');
+        assert.deepStrictEqual(warnings, [`Cannot process "sonoff.0.lamp.POWER": Connection is closed. ${HOUR}`]);
+        await send('lamp', 'stat/lamp/POWER', 'OFF');
+        assert.strictEqual(adapter.states['sonoff.0.lamp.POWER'].val, false);
+    });
+
+    it('goes on if POWER cannot be updated from STATE with "Create object tree"', async () => {
+        const { adapter, send, warnings } = setup(true);
+        await send('lamp', 'stat/lamp/POWER', 'OFF');
+        const setState = adapter.setForeignStateAsync;
+        adapter.setForeignState = adapter.setForeignStateAsync = async (id, val, ack) => {
+            if (id === 'sonoff.0.lamp.POWER') {
+                throw new Error('Connection is closed.');
+            }
+            return setState(id, val, ack);
+        };
+
+        // must not end in an unhandled rejection either
+        await send('lamp', 'tele/lamp/STATE', '{"POWER":"ON"}');
+        await send('lamp', 'tele/lamp/STATE', '{"POWER":"ON"}');
+        assert.strictEqual(adapter.states['sonoff.0.lamp.STATE.POWER'].val, true);
+        assert.deepStrictEqual(warnings, [`Cannot sync "sonoff.0.lamp.POWER": Connection is closed. ${HOUR}`]);
+    });
+
+    it('escapes control characters of the device in the warnings', async () => {
+        const { adapter, send, warnings } = setup();
+        const setState = adapter.setForeignStateAsync;
+        adapter.setForeignStateAsync = async (id, val, ack) => {
+            if (id.includes('X_')) {
+                throw new Error('Connection is closed.');
+            }
+            return setState(id, val, ack);
+        };
+
+        await send('plug', 'tele/plug/SENSOR', '{"X":{"a\\nb":1}}');
+        assert.deepStrictEqual(warnings, [`Cannot process "sonoff.0.plug.X_a\\x0ab": Connection is closed. ${HOUR}`]);
+    });
+
+    it('creates an object with the next value if it failed the first time', async () => {
+        const { adapter, send, warnings } = setup();
+        const setObject = adapter.setForeignObjectAsync;
+        let failed = false;
+        adapter.setForeignObjectAsync = async (id, obj) => {
+            if (!failed && id.endsWith('.ENERGY_Voltage')) {
+                failed = true;
+                throw new Error('Connection is closed.');
+            }
+            return setObject(id, obj);
+        };
+
+        await send('plug', 'tele/plug/SENSOR', '{"ENERGY":{"Voltage":230}}');
+        assert.deepStrictEqual(warnings, [
+            `Cannot create "sonoff.0.plug.ENERGY_Voltage": Connection is closed. ${HOUR}`,
+        ]);
+        await send('plug', 'tele/plug/SENSOR', '{"ENERGY":{"Voltage":231}}');
+        assert.ok(adapter.objects['sonoff.0.plug.ENERGY_Voltage']);
+    });
+
+    for (const [tree, prefix] of [
+        [false, 'sonoff.0.meter.SML_'],
+        [true, 'sonoff.0.meter.SENSOR.SML.'],
+    ]) {
+        it(`stores a value whose name ends with a dot (OBJ_TREE: ${tree})`, async () => {
+            const { adapter, send, warnings } = setup(tree);
+            // like js-controller
+            for (const name of ['getForeignObjectAsync', 'setForeignObjectAsync', 'setForeignStateAsync']) {
+                const original = adapter[name];
+                adapter[name] = async (id, ...args) => {
+                    if (id.endsWith('.')) {
+                        throw new Error(`The id "${id}" is invalid. Ids are not allowed to end in "."`);
+                    }
+                    return original(id, ...args);
+                };
+            }
+
+            await send('meter', 'tele/meter/SENSOR', '{"SML":{"Total_in":1.5,"Zaehler Nr.":"ABC","Power_curr":3}}');
+
+            assert.deepStrictEqual(warnings, []);
+            assert.strictEqual(adapter.states[`${prefix}Total_in`].val, 1.5);
+            assert.strictEqual(adapter.states[`${prefix}Zaehler Nr_`].val, 'ABC');
+            assert.match(adapter.objects[`${prefix}Zaehler Nr_`].common.name, /Zaehler Nr\.$/);
+            assert.strictEqual(adapter.states[`${prefix}Power_curr`].val, 3);
+        });
+    }
+});
+
 // https://github.com/ioBroker/ioBroker.sonoff/issues/647
 describe('Device name for the commands without mapping', function () {
     this.timeout(5000);

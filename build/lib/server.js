@@ -42,8 +42,6 @@ const node_tls_1 = require("node:tls");
 const mqtt_connection_1 = __importDefault(require("mqtt-connection"));
 const mqttBase_1 = __importStar(require("./mqttBase"));
 const usedResources_1 = require("./usedResources");
-/** A device with a wrong password retries every few seconds: warn about it only once per hour */
-const AUTH_WARN_INTERVAL = 3_600_000;
 /**
  * MQTT Server constructor
  */
@@ -53,8 +51,6 @@ class MQTTServer extends mqttBase_1.default {
     persistentSessions = {};
     resending = false;
     resendTimer = null;
-    /** Repeated problems (wrong password, failed TLS handshake): time of the last warning and the attempts since */
-    repeatedWarnings = {};
     /** MQTTS: the server uses TLS (#529) */
     secure;
     /**
@@ -390,31 +386,6 @@ class MQTTServer extends mqttBase_1.default {
      */
     warnAuthFailure(clientId) {
         this.warnRepeated(`auth ${clientId}`, `Client [${clientId}] has invalid password or username`);
-    }
-    /**
-     * Warns about a problem which a device repeats again and again, e.g. on every connection attempt: only
-     * once per hour with the number of attempts, the other attempts are logged as debug
-     *
-     * @param key what and who, e.g. "auth DVES_123456"
-     * @param text the warning
-     */
-    warnRepeated(key, text) {
-        const now = Date.now();
-        const repeated = this.repeatedWarnings[key];
-        if (repeated && now - repeated.lastWarning < AUTH_WARN_INTERVAL) {
-            repeated.attempts++;
-            this.adapter.log.debug(text);
-            return;
-        }
-        const attempts = repeated?.attempts ? ` (${repeated.attempts} more attempts since the last warning)` : '';
-        this.adapter.log.warn(`${text}${attempts}. Further attempts are logged as debug for one hour`);
-        // forget the ones which did not try again, so random client IDs do not fill the memory
-        for (const id in this.repeatedWarnings) {
-            if (now - this.repeatedWarnings[id].lastWarning >= AUTH_WARN_INTERVAL) {
-                delete this.repeatedWarnings[id];
-            }
-        }
-        this.repeatedWarnings[key] = { lastWarning: now, attempts: 0 };
     }
     async destroy() {
         if (this.resendTimer) {

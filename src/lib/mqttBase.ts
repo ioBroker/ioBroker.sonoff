@@ -6,6 +6,9 @@ const hueCalc = true;
 export const FORBIDDEN_CHARS = /[\]\\[*,;'"`<>\\?]/g;
 const NO_PREFIX = '';
 
+/** A device with a wrong password retries every few seconds: warn about it only once per hour */
+const WARN_INTERVAL = 3_600_000;
+
 /**
  * Escapes control characters, e.g. a 0x00 byte of a corrupted MQTT message, as `\x00`. A text received
  * from a device is written to the log in one line then and does not corrupt the log file.
@@ -138,6 +141,8 @@ export interface MQTTClient {
     _fallBackName: string;
     /** True as soon as the information of the device (Status 5 and Status 2) was requested */
     _infoRequested?: boolean;
+    /** Setting `modeReadColors` of the device: read the colors from its telegrams */
+    _readColors?: boolean;
     /** Texts of the device for ON and OFF, if they differ from the standard (e.g. "AN"/"AUS") */
     _stateTexts?: StateTexts;
 
@@ -164,6 +169,8 @@ export interface Task {
     storeMap?: boolean;
     setState?: true;
     setValue?: ioBroker.StateValue;
+    /** Called after the object was created and `setValue` was written, e.g. to store the value of a plain topic */
+    callback?: () => void | Promise<void>;
     /** Roles of the older adapter versions: an existing object with one of them gets the role from `data` */
     legacyRoles?: string[];
 }
@@ -173,12 +180,16 @@ export default abstract class MQTTBase {
     private clientsUpdate: Promise<void> = Promise.resolve();
     protected readonly tasks: Task[] = [];
     protected taskCallbacks: (() => void)[] = [];
+    /** `processTasks` is working on the queue */
+    private processingTasks = false;
+    /** Repeated problems (wrong password, failed write): time of the last warning and the attempts since */
+    protected repeatedWarnings: { [key: string]: { lastWarning: number; attempts: number } } = {};
     protected mappingClients: { [iobId: string]: string } = {};
     protected readonly adapter: ioBroker.Adapter;
 
     protected readonly cacheAddedObjects: { [id: string]: boolean } = {};
     protected readonly cachedModeExor: { [id: string]: boolean } = {};
-    protected readonly cachedReadColors: { [id: string]: boolean } = {};
+    protected readonly cachedReadColors: { [id: string]: Promise<boolean> } = {};
     protected readonly cachePowerObjects: { [id: string]: true } = {};
     protected readonly specVars = [
         'Red',
@@ -367,20 +378,16 @@ export default abstract class MQTTBase {
         await this.adapter.setForeignStateAsync(id, val, true);
     }
 
-    protected updateState(task: Task, val?: ioBroker.StateValue | (() => void), callback?: () => void): void {
+    protected updateState(task: Task, val?: ioBroker.StateValue | (() => void | Promise<void>)): void {
         if (typeof val === 'function') {
-            callback = val;
-            val = undefined;
-        }
-        if (val !== undefined) {
+            // A part of the task and not a callback at the end of the queue, so that the values are stored in
+            // the order of the messages: a device sends stat/x/RESULT = {"POWER1":"ON"} and stat/x/POWER1 = ON
+            task.callback = val;
+        } else if (val !== undefined) {
             task.setState = true;
             task.setValue = val;
         }
         this.tasks.push(task);
-
-        if (callback) {
-            this.taskCallbacks.push(callback);
-        }
         this.adapter.log.debug(`Update state ${task.id} - ${this.tasks.length}`);
         if (this.tasks.length === 1) {
             this.processTasks().catch(err => this.adapter.log.error(err));
@@ -866,13 +873,64 @@ export default abstract class MQTTBase {
         if (callback) {
             this.taskCallbacks.push(callback);
         }
-        if (!this.tasks?.length) {
-            const doCallbacks = this.taskCallbacks;
-            this.taskCallbacks = [];
-            doCallbacks.forEach(cb => typeof cb === 'function' && cb());
+        // Only one loop at a time: a second one would take the same task and remove the next one unprocessed.
+        // The running loop also processes the tasks and callbacks which are added meanwhile
+        if (this.processingTasks) {
             return;
         }
-        const task: Task = this.tasks[0];
+        this.processingTasks = true;
+        while (this.tasks.length) {
+            const task = this.tasks[0];
+            try {
+                await this.processTask(task);
+            } catch (err) {
+                // one invalid ID or failed write must not stop the values of all other devices
+                this.warnRepeated(task.id, `Cannot process "${task.id}": ${err.message}`);
+                // the object may be missing, so check it again with the next value
+                delete this.cacheAddedObjects[task.id];
+            }
+            this.tasks.shift();
+            await new Promise<void>(resolve => setImmediate(resolve));
+        }
+        this.processingTasks = false;
+
+        const doCallbacks = this.taskCallbacks;
+        this.taskCallbacks = [];
+        doCallbacks.forEach(cb => cb());
+    }
+
+    /**
+     * Warns about a problem which is repeated again and again, e.g. on every connection attempt or with every
+     * telegram: only once per hour with the number of attempts, the other attempts are logged as debug
+     *
+     * @param key what and who, e.g. "auth DVES_123456"
+     * @param text the warning, control characters from the device are escaped
+     */
+    protected warnRepeated(key: string, text: string): void {
+        text = escapeControlChars(text);
+        const now = Date.now();
+        const repeated = this.repeatedWarnings[key];
+        if (repeated && now - repeated.lastWarning < WARN_INTERVAL) {
+            repeated.attempts++;
+            this.adapter.log.debug(text);
+            return;
+        }
+
+        const attempts = repeated?.attempts ? ` (${repeated.attempts} more attempts since the last warning)` : '';
+        this.adapter.log.warn(
+            `${text.replace(/\.$/, '')}${attempts}. Further attempts are logged as debug for one hour`,
+        );
+
+        // forget the ones which did not try again, so random client IDs do not fill the memory
+        for (const id in this.repeatedWarnings) {
+            if (now - this.repeatedWarnings[id].lastWarning >= WARN_INTERVAL) {
+                delete this.repeatedWarnings[id];
+            }
+        }
+        this.repeatedWarnings[key] = { lastWarning: now, attempts: 0 };
+    }
+
+    private async processTask(task: Task): Promise<void> {
         this.adapter.log.debug(`process task: ${JSON.stringify(task)}`);
         if (!this.cacheAddedObjects[task.id]) {
             this.cacheAddedObjects[task.id] = true;
@@ -882,7 +940,9 @@ export default abstract class MQTTBase {
                     await this.adapter.setForeignObjectAsync(task.id, task.data);
                     this.adapter.log.info(`New object created: ${task.id}`);
                 } catch (err) {
-                    this.adapter.log.warn(`New object creation error: ${err.message}`);
+                    this.warnRepeated(`object ${task.id}`, `Cannot create "${task.id}": ${err.message}`);
+                    // try it again with the next value
+                    delete this.cacheAddedObjects[task.id];
                 }
             } else {
                 const common = (task.data as ioBroker.StateObject).common;
@@ -930,8 +990,7 @@ export default abstract class MQTTBase {
         if (task.setState) {
             await this._setState(task.id, task.setValue!);
         }
-        this.tasks.shift();
-        setImmediate(() => this.processTasks());
+        await task.callback?.();
     }
 
     protected createClient(client: MQTTClient, callback: () => void): void {
@@ -1132,7 +1191,7 @@ export default abstract class MQTTBase {
             const state = await this.adapter.getForeignStateAsync(powerId);
             if (!state || state.val != val) {
                 this.adapter.log.debug(`Sync .STATE.POWER to .POWER: ${powerId}`);
-                this.adapter.setForeignState(powerId, val, true);
+                await this.adapter.setForeignStateAsync(powerId, val, true);
             }
         }
     }
@@ -1146,16 +1205,6 @@ export default abstract class MQTTBase {
         path?: string[],
     ): void {
         if (!data || typeof data !== 'object') {
-            return;
-        }
-
-        const ledModeReadColorsID = `${this.adapter.namespace}.${client.iobId}.modeReadColors`;
-
-        if (this.cachedReadColors[ledModeReadColorsID] === undefined) {
-            void this.adapter.getForeignState(ledModeReadColorsID, (err, state) => {
-                this.cachedReadColors[ledModeReadColorsID] = !!state?.val;
-                setImmediate(() => this.checkData(client, topic, prefix, data, unit, path));
-            });
             return;
         }
 
@@ -1258,7 +1307,7 @@ export default abstract class MQTTBase {
                 // adaptions for magichome tasmota
                 if (attr === 'Color') {
                     // read vars
-                    allowReadColors = this.cachedReadColors[ledModeReadColorsID]; // allow for color read from MQTT (default off)
+                    allowReadColors = !!client._readColors; // allow for color read from MQTT (default off)
 
                     // OpenBeken and Tasmota with SetOption17 1 report the color as decimal "r,g,b[,c[,w]]"
                     data[attr] = normalizeColor(String(data[attr]));
@@ -1367,6 +1416,15 @@ export default abstract class MQTTBase {
                         val = data[attr];
                     }
                 }
+
+                // Sync .STATE.POWER -> .POWER
+                if (obj.id.includes('.STATE.POWER')) {
+                    const powerId = obj.id.replace('.STATE.POWER', '.POWER');
+                    obj.callback = () =>
+                        this.syncPowerState(powerId, val ?? null).catch(err =>
+                            this.warnRepeated(powerId, `Cannot sync "${powerId}": ${err.message}`),
+                        );
+                }
                 this.updateState(obj, val);
 
                 // Special handling for Zigbee devices: create writable control states for Power and Dimmer
@@ -1403,14 +1461,6 @@ export default abstract class MQTTBase {
                     }
 
                     this.adapter.log.debug(`Created Zigbee control state for device ${deviceId}: ${controlObj.id}`);
-                }
-
-                // Sync .STATE.POWER -> .POWER
-                if (obj.id.includes('.STATE.POWER')) {
-                    const powerId = obj.id.replace('.STATE.POWER', '.POWER');
-                    this.syncPowerState(powerId, val ?? null).catch(err =>
-                        this.adapter.log.error(`Cannot sync power states: ${err}`),
-                    );
                 }
             } else {
                 // not in list, auto insert
@@ -1463,7 +1513,8 @@ export default abstract class MQTTBase {
                         attributes.role = 'state';
                     }
 
-                    const id = `${this.adapter.namespace}.${client.iobId}.${prefix ? `${prefix}.` : ''}${path.length ? `${path.join('_')}_` : ''}${replaceAttr}`;
+                    // js-controller refuses an ID with a dot at the end, e.g. "Zaehler Nr." of a smart meter
+                    const id = `${this.adapter.namespace}.${client.iobId}.${prefix ? `${prefix}.` : ''}${path.length ? `${path.join('_')}_` : ''}${replaceAttr.replace(/\.$/, '_')}`;
                     const obj: Task = {
                         id,
                         data: {
@@ -1477,15 +1528,15 @@ export default abstract class MQTTBase {
                     (obj.data as ioBroker.StateObject).common.name =
                         `${client.id} ${prefix ? `${prefix} ` : ''}${path.length ? `${path.join(' ')} ` : ''} ${replaceAttr}`;
 
-                    this.updateState(obj, val);
-
                     // Sync .STATE.POWER -> .POWER
                     if (obj.id.includes('.STATE.POWER')) {
                         const powerId = obj.id.replace('.STATE.POWER', '.POWER');
-                        this.syncPowerState(powerId, val ?? null).catch(err =>
-                            this.adapter.log.error(`Cannot sync power states: ${err}`),
-                        );
+                        obj.callback = () =>
+                            this.syncPowerState(powerId, val ?? null).catch(err =>
+                                this.warnRepeated(powerId, `Cannot sync "${powerId}": ${err.message}`),
+                            );
                     }
+                    this.updateState(obj, val);
                 }
             }
         }
@@ -1509,6 +1560,14 @@ export default abstract class MQTTBase {
 
         // update alive state
         await this.updateAlive(client, true);
+
+        // All messages wait till the setting is read, else the ones which do not need it would overtake the others
+        const readColorsId = `${this.adapter.namespace}.${client.iobId}.modeReadColors`;
+        this.cachedReadColors[readColorsId] ||= this.adapter.getForeignStateAsync(readColorsId).then(
+            state => !!state?.val,
+            () => false,
+        );
+        client._readColors = await this.cachedReadColors[readColorsId];
 
         if (client._will?.topic && packet.topic === client._will.topic) {
             client._will.payload = packet.payload;

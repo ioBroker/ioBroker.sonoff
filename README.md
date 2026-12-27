@@ -227,6 +227,10 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
+### **WORK IN PROGRESS**
+* (@Schimi1983) Fixed: a failed write or a value name with a dot at the end (e.g. `Zaehler Nr.` of a smart meter) stopped the processing of the values of all devices or the adapter
+* (@Schimi1983) Fixed: a relay of a device with several relays (`POWER1`, `POWER2`, ...) jumped back to its older states for a moment if it was switched several times in quick succession, in rare cases a value was not stored or a button press was stored twice
+
 ### 5.5.2 (2026-12-27)
 * (@GermanBluefox) A state stays visible without expert mode if `common.expert` is set to `false` in its object, e.g. for `Backlog` (#670)
 
