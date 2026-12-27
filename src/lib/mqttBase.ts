@@ -138,11 +138,15 @@ export interface MQTTClient {
     _fallBackName: string;
     /** True as soon as the information of the device (Status 5 and Status 2) was requested */
     _infoRequested?: boolean;
+    /** The client has logged in: only then its messages are processed (built-in server) */
+    _accepted?: boolean;
+    /** The connection is being closed: no more packets are processed (built-in server) */
+    _closing?: boolean;
     /** Texts of the device for ON and OFF, if they differ from the standard (e.g. "AN"/"AUS") */
     _stateTexts?: StateTexts;
 
     on: (event: string, callback: (args: any) => void) => void;
-    connack: (options: { returnCode: number; sessionPresent?: boolean }) => void;
+    connack: (options: { returnCode: number; sessionPresent?: boolean }, cb?: () => void) => void;
     puback: (options: { messageId: number }) => void;
     pubrec: (options: { messageId: number }) => void;
     pubrel: (options: { messageId: number }) => void;
@@ -169,11 +173,12 @@ export interface Task {
 }
 
 export default abstract class MQTTBase {
-    protected readonly clients: { [key: string]: MQTTClient } = {};
+    // without prototype, as the IDs come from the devices: "constructor" must not be found in an empty list
+    protected readonly clients: { [key: string]: MQTTClient } = Object.create(null);
     private clientsUpdate: Promise<void> = Promise.resolve();
     protected readonly tasks: Task[] = [];
     protected taskCallbacks: (() => void)[] = [];
-    protected mappingClients: { [iobId: string]: string } = {};
+    protected mappingClients: { [iobId: string]: string } = Object.create(null);
     protected readonly adapter: ioBroker.Adapter;
 
     protected readonly cacheAddedObjects: { [id: string]: boolean } = {};

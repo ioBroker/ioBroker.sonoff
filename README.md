@@ -227,6 +227,10 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
+### **WORK IN PROGRESS**
+* (@Schimi1983) Security: the built-in server processes the messages of a client only after a successful login. A login with a wrong password does not disconnect a connected device with the same client ID anymore, and unexpected client IDs or packets do not stop the adapter
+* (@Schimi1983) Fixed: a device with a wrong user or password gets the reason (return code 4), so it can report a wrong login
+
 ### 5.5.2 (2026-12-27)
 * (@GermanBluefox) A state stays visible without expert mode if `common.expert` is set to `false` in its object, e.g. for `Backlog` (#670)
 

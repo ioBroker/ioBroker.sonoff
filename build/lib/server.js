@@ -50,7 +50,7 @@ const AUTH_WARN_INTERVAL = 3_600_000;
 class MQTTServer extends mqttBase_1.default {
     server;
     messageId = 1;
-    persistentSessions = {};
+    persistentSessions = Object.create(null);
     resending = false;
     resendTimer = null;
     /** Repeated problems (wrong password, failed TLS handshake): time of the last warning and the attempts since */
@@ -93,32 +93,32 @@ class MQTTServer extends mqttBase_1.default {
             client.__secret = `${Date.now()}_${Math.round(Math.random() * 10000)}`;
             // client connected
             client.on('connect', async (options) => {
+                if (client.id !== undefined) {
+                    // only one CONNECT is allowed for a connection [MQTT-3.1.0-2]
+                    await this.clientClose(client, 'second CONNECT');
+                    return;
+                }
                 // acknowledge the "connect" packet
                 client.id = options.clientId;
                 client.iobId = client.id.replace(mqttBase_1.FORBIDDEN_CHARS, '_');
-                this.mappingClients[client.iobId] = client.id;
-                // get possible an old client
-                const oldClient = this.clients[client.id];
                 if (this.config.user) {
                     if (options.password) {
                         options.password = options.password.toString();
                     }
                     if (this.config.user !== options.username || this.config.password !== options.password) {
                         this.warnAuthFailure(client.id);
-                        client.connack({ returnCode: 4 });
-                        if (oldClient) {
-                            // delete existing client
-                            delete this.clients[client.id];
-                            await this.updateAlive(oldClient, false);
-                            await this.updateClients();
-                            oldClient.destroy();
-                        }
-                        client.destroy();
+                        // A connected device with the same ID stays connected. The socket is closed after the answer
+                        // was sent, so the device can report the wrong password
+                        client.connack({ returnCode: 4 }, () => client.destroy());
                         return;
                     }
                     // a later wrong password is reported at once again
                     delete this.repeatedWarnings[`auth ${client.id}`];
                 }
+                client._accepted = true;
+                this.mappingClients[client.iobId] = client.id;
+                // get possible an old client
+                const oldClient = this.clients[client.id];
                 if (oldClient) {
                     this.adapter.log.info(`Client [${client.id}] reconnected. Old secret ${this.clients[client.id].__secret} ==> New secret ${client.__secret}`);
                     // need to destroy the old client
@@ -184,9 +184,7 @@ class MQTTServer extends mqttBase_1.default {
             // stream timeout
             stream.on('timeout', () => this.clientClose(client, 'timeout'));
             client.on('publish', async (packet) => {
-                if (this.clients[client.id] && client.__secret !== this.clients[client.id].__secret) {
-                    !this.config.ignorePings &&
-                        this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends publish. Ignore! Actual secret is ${this.clients[client.id].__secret}`);
+                if (!this.isActiveClient(client, 'publish', packet.messageId)) {
                     return;
                 }
                 if (this.persistentSessions[client.id]) {
@@ -215,9 +213,7 @@ class MQTTServer extends mqttBase_1.default {
             });
             // response for QoS2
             client.on('pubrec', packet => {
-                if (this.clients[client.id] && client.__secret !== this.clients[client.id].__secret) {
-                    !this.config.ignorePings &&
-                        this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends pubrec. Ignore! Actual secret is ${this.clients[client.id].__secret}`);
+                if (!this.isActiveClient(client, 'pubrec', packet.messageId)) {
                     return;
                 }
                 if (this.persistentSessions[client.id]) {
@@ -240,9 +236,7 @@ class MQTTServer extends mqttBase_1.default {
             });
             // response for QoS2
             client.on('pubcomp', packet => {
-                if (this.clients[client.id] && client.__secret !== this.clients[client.id].__secret) {
-                    !this.config.ignorePings &&
-                        this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends pubcomp. Ignore! Actual secret is ${this.clients[client.id].__secret}`);
+                if (!this.isActiveClient(client, 'pubcomp', packet.messageId)) {
                     return;
                 }
                 if (this.persistentSessions[client.id]) {
@@ -265,12 +259,7 @@ class MQTTServer extends mqttBase_1.default {
             });
             // response for QoS2
             client.on('pubrel', async (packet) => {
-                if (!client._messages) {
-                    return;
-                }
-                if (this.clients[client.id] && client.__secret !== this.clients[client.id].__secret) {
-                    !this.config.ignorePings &&
-                        this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends pubrel. Ignore! Actual secret is ${this.clients[client.id].__secret}`);
+                if (!this.isActiveClient(client, 'pubrel', packet.messageId)) {
                     return;
                 }
                 if (this.persistentSessions[client.id]) {
@@ -295,9 +284,7 @@ class MQTTServer extends mqttBase_1.default {
             });
             // response for QoS1
             client.on('puback', (packet) => {
-                if (this.clients[client.id] && client.__secret !== this.clients[client.id].__secret) {
-                    !this.config.ignorePings &&
-                        this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends puback. Ignore! Actual secret is ${this.clients[client.id].__secret}`);
+                if (!this.isActiveClient(client, 'puback', packet.messageId)) {
                     return;
                 }
                 if (this.persistentSessions[client.id]) {
@@ -321,9 +308,7 @@ class MQTTServer extends mqttBase_1.default {
                 }
             });
             client.on('unsubscribe', (packet) => {
-                if (this.clients[client.id] && client.__secret !== this.clients[client.id].__secret) {
-                    !this.config.ignorePings &&
-                        this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends unsubscribe. Ignore! Actual secret is ${this.clients[client.id].__secret}`);
+                if (!this.isActiveClient(client, 'unsubscribe', packet.messageId)) {
                     return;
                 }
                 if (this.persistentSessions[client.id]) {
@@ -332,9 +317,7 @@ class MQTTServer extends mqttBase_1.default {
                 client.unsuback({ messageId: packet.messageId });
             });
             client.on('subscribe', (packet) => {
-                if (this.clients[client.id] && client.__secret !== this.clients[client.id].__secret) {
-                    !this.config.ignorePings &&
-                        this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends subscribe. Ignore! Actual secret is ${this.clients[client.id].__secret}`);
+                if (!this.isActiveClient(client, 'subscribe', packet.messageId)) {
                     return;
                 }
                 if (this.persistentSessions[client.id]) {
@@ -346,9 +329,7 @@ class MQTTServer extends mqttBase_1.default {
                 client.suback({ granted: granted, messageId: packet.messageId });
             });
             client.on('pingreq', ( /*packet*/) => {
-                if (this.clients[client.id] && client.__secret !== this.clients[client.id].__secret) {
-                    !this.config.ignorePings &&
-                        this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends pingreq. Ignore! Actual secret is ${this.clients[client.id].__secret}`);
+                if (!this.isActiveClient(client, 'pingreq')) {
                     return;
                 }
                 if (this.persistentSessions[client.id]) {
@@ -382,6 +363,40 @@ class MQTTServer extends mqttBase_1.default {
             this.updateClients().catch(err => this.adapter.log.error(`Cannot update clients: ${err}`));
             this.resendTimer = this.adapter.setInterval(() => !this.resending && this.checkResends(), this.config.retransmitInterval || 2000);
         });
+    }
+    /**
+     * Checks if a packet of the client may be processed: it must have logged in, and no newer connection with the
+     * same client ID may exist. The connection of a client which did not start with CONNECT, or which sends a packet
+     * without the required message ID, is closed
+     *
+     * @param client the client which sent the packet
+     * @param type type of the packet for the log
+     * @param messageId message ID of the packet
+     */
+    isActiveClient(client, type, messageId) {
+        if (!client._accepted) {
+            // The first packet must be CONNECT [MQTT-3.1.0-1], and nothing may be processed after a refused one
+            // [MQTT-3.1.4-5]. A refused client is closed as soon as the answer was sent
+            if (client.id === undefined) {
+                client.destroy();
+            }
+            return false;
+        }
+        if (client._closing) {
+            return false;
+        }
+        const actual = this.clients[client.id];
+        if (actual && client.__secret !== actual.__secret) {
+            !this.config.ignorePings &&
+                this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends ${type}. Ignore! Actual secret is ${actual.__secret}`);
+            return false;
+        }
+        // -1 if the packet is too short for the ID it needs: the answer would throw and stop the adapter
+        if (messageId !== undefined && messageId < 0) {
+            void this.clientClose(client, `${type} without message ID`);
+            return false;
+        }
+        return true;
     }
     /**
      * Warns about a client with a wrong user or password. A device retries every few seconds, so the
@@ -486,6 +501,13 @@ class MQTTServer extends mqttBase_1.default {
         if (!client) {
             return;
         }
+        if (!client._accepted) {
+            // the ID of a client which did not log in can belong to a connected device
+            client.destroy();
+            return;
+        }
+        // nothing may be processed anymore while the states are written
+        client._closing = true;
         if (this.persistentSessions[client.id]) {
             this.persistentSessions[client.id].connected = false;
         }

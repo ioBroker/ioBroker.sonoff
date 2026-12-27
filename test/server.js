@@ -204,8 +204,7 @@ function createCertificate() {
 
 /**
  * Connects once like a device and resolves with the return code of CONNACK: 0 = accepted, 4 = wrong user or
- * password, -1 = the connection was closed without an answer (the server closes the socket right after
- * refusing, so the CONNACK does not always arrive)
+ * password, -1 = the connection was closed without an answer
  */
 function connectOnce(port, clientId, password, secure) {
     return new Promise(resolve => {
@@ -254,7 +253,7 @@ describe('MQTT server (built-in broker)', function () {
         await delay(100);
 
         for (let i = 0; i < 3; i++) {
-            assert.notStrictEqual(await connectOnce(port, 'speedy', 'wrong'), 0, 'the connection must be refused');
+            assert.strictEqual(await connectOnce(port, 'speedy', 'wrong'), 4, 'the connection must be refused');
         }
         const authWarnings = () => warnings.filter(text => text.includes('invalid password'));
         assert.strictEqual(authWarnings().length, 1, warnings.join('\n'));
@@ -317,5 +316,167 @@ describe('MQTT server (built-in broker)', function () {
         assert.ok(!adapter.objects['sonoff.0.plain'], 'no device may be created');
 
         await server.destroy();
+    });
+
+    describe('with a password', () => {
+        let adapter;
+        let port;
+        let server;
+        const streams = [];
+        // mocha does not report them, but they stop the adapter
+        const rejections = [];
+        const onRejection = err => rejections.push(err.message);
+
+        beforeEach(async () => {
+            process.on('unhandledRejection', onRejection);
+            port = await getFreePort();
+            adapter = createAdapter({
+                port,
+                bind: '127.0.0.1',
+                user: 'user',
+                password: 'secret',
+                defaultQoS: 0,
+                TELE_SENSOR: true,
+            });
+            server = new MQTTServer(adapter);
+            await delay(100);
+        });
+
+        afterEach(async () => {
+            streams.splice(0).forEach(stream => stream.destroy());
+            await server.destroy();
+            process.off('unhandledRejection', onRejection);
+            assert.deepStrictEqual(rejections.splice(0), []);
+        });
+
+        /** Opens a connection and sends all packets at once, without waiting for an answer */
+        async function open(...packets) {
+            const stream = net.createConnection(port, '127.0.0.1');
+            streams.push(stream);
+            const client = mqttConnection(stream);
+            const result = { client, closed: false, codes: [] };
+            client.on('connack', packet => result.codes.push(packet.returnCode));
+            client.on('close', () => (result.closed = true));
+            client.on('error', () => {});
+            await new Promise(resolve => stream.on('connect', resolve));
+            for (const [cmd, packet] of packets) {
+                client[cmd](packet);
+            }
+            await delay(150);
+            return result;
+        }
+
+        const connect = (clientId, password) => [
+            'connect',
+            {
+                protocolId: 'MQTT',
+                protocolVersion: 4,
+                clientId,
+                username: 'user',
+                password: Buffer.from(password),
+                keepalive: 60,
+                clean: true,
+            },
+        ];
+        const publish = (topic, payload) => ['publish', { topic, payload, qos: 0, messageId: 1 }];
+        const val = id => adapter.states[`sonoff.0.${id}`]?.val;
+
+        it('ignores the messages of a refused client and leaves the real device alone', async () => {
+            const device = await open(connect('DVES_1', 'secret'), publish('stat/DVES_1/POWER', 'ON'));
+            assert.deepStrictEqual(device.codes, [0]);
+            assert.strictEqual(val('DVES_1.POWER'), true);
+
+            const refused = await open(connect('DVES_1', 'wrong'), publish('stat/DVES_1/POWER', 'OFF'));
+            assert.deepStrictEqual(refused.codes, [4], 'the device must get the reason');
+            assert.ok(refused.closed);
+            assert.strictEqual(val('DVES_1.POWER'), true, 'the value of the real device must not change');
+            assert.strictEqual(val('DVES_1.alive'), true);
+            assert.ok(!device.closed, 'the real device must stay connected');
+
+            device.client.publish(publish('stat/DVES_1/POWER', 'OFF')[1]);
+            await delay(100);
+            assert.strictEqual(val('DVES_1.POWER'), false, 'the real device must still be processed');
+
+            // "DVES*1" has the same ID of the device in ioBroker
+            const similar = await open(connect('DVES*1', 'wrong'));
+            assert.deepStrictEqual(similar.codes, [4]);
+            const commands = [];
+            device.client.on('publish', packet => commands.push(`${packet.topic}=${packet.payload}`));
+            await server.onStateChange('sonoff.0.DVES_1.POWER', { val: true, ack: false });
+            await delay(100);
+            assert.deepStrictEqual(commands, ['cmnd/DVES_1/POWER=ON'], 'the real device must still get its commands');
+        });
+
+        it('is not stopped by a packet without the required message ID', async () => {
+            const exceptions = [];
+            const listeners = process.listeners('uncaughtException');
+            process.removeAllListeners('uncaughtException');
+            process.on('uncaughtException', err => exceptions.push(err.message));
+
+            const packets = {
+                'PUBLISH with QoS 1': [0x32, 2, 0, 0],
+                'PUBLISH with QoS 2': [0x34, 2, 0, 0],
+                PUBREC: [0x50, 0],
+                SUBSCRIBE: [0x82, 0],
+                UNSUBSCRIBE: [0xa2, 0],
+            };
+            try {
+                for (const [name, bytes] of Object.entries(packets)) {
+                    const { client } = await open(connect('DVES_1', 'secret'));
+                    client.stream.write(Buffer.from(bytes));
+                    await delay(100);
+                    assert.ok(client.stream.closed, name);
+                }
+            } finally {
+                process.removeAllListeners('uncaughtException');
+                listeners.forEach(listener => process.on('uncaughtException', listener));
+            }
+            assert.deepStrictEqual(exceptions, []);
+        });
+
+        it('closes a connection which does not start with CONNECT', async () => {
+            const packets = [
+                publish('stat/DVES_1/POWER', 'ON'),
+                ['publish', { topic: 'stat/DVES_1/POWER', payload: 'ON', qos: 2, messageId: 1 }],
+                ['puback', { messageId: 1 }],
+                ['pubrec', { messageId: 1 }],
+                ['pubrel', { messageId: 1 }],
+                ['pubcomp', { messageId: 1 }],
+                ['subscribe', { messageId: 1, subscriptions: [{ topic: '#', qos: 0 }] }],
+                ['unsubscribe', { messageId: 1, unsubscriptions: ['#'] }],
+                ['pingreq', {}],
+                ['disconnect', {}],
+            ];
+            const clients = await Promise.all(packets.map(packet => open(packet)));
+            clients.forEach((client, i) => assert.ok(client.closed, packets[i][0]));
+            assert.deepStrictEqual(
+                Object.keys(adapter.objects).filter(id => id.includes('POWER')),
+                [],
+            );
+        });
+
+        it('closes a connection after a second CONNECT and ignores the messages after it', async () => {
+            const client = await open(
+                connect('DVES_1', 'secret'),
+                connect('DVES_2', 'wrong'),
+                publish('stat/DVES_1/POWER', 'ON'),
+            );
+            assert.ok(client.closed);
+            assert.strictEqual(val('DVES_1.alive'), false);
+            assert.strictEqual(val('DVES_1.POWER'), undefined);
+            assert.ok(!adapter.objects['sonoff.0.DVES_2']);
+        });
+
+        it('treats a client ID like "constructor" as any other', async () => {
+            const refused = await open(connect('constructor', 'wrong'));
+            assert.deepStrictEqual(refused.codes, [4]);
+            assert.ok(refused.closed);
+
+            for (const id of ['constructor', '__proto__']) {
+                const accepted = await open(connect(id, 'secret'), publish(`stat/${id}/POWER`, 'ON'));
+                assert.deepStrictEqual(accepted.codes, [0]);
+                assert.strictEqual(val(`${id}.POWER`), true);
+            }
+        });
     });
 });
