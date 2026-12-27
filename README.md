@@ -227,6 +227,9 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
+### **WORK IN PROGRESS**
+* (@GermanBluefox) A state stays visible without expert mode if `common.expert` is set to `false` in its object, e.g. for `Backlog` (#670)
+
 ### 5.5.1 (2026-12-27)
 * (@GermanBluefox) Only rarely used states (e.g. `Heap`, `LoadAvg`, `Wifi_BSSId`, `INFO.SDK`, `Backlog`) are hidden without expert mode. All others, like every relay, sensor and energy value, `alive`, `INFO.IPAddress` or `info.connection`, are visible again, also in existing installations (#670)
 
