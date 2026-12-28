@@ -645,13 +645,14 @@ describe('MQTT server (built-in broker)', function () {
         const port = await getFreePort();
         const adapter = createAdapter({ port, bind: '127.0.0.1', user: 'user', password: 'secret', defaultQoS: 0 });
         const loginTimers = holdLoginTimers(adapter);
-        const server = new MQTTServer(adapter, createCertificate());
+        const certificate = createCertificate();
+        const server = new MQTTServer(adapter, certificate);
         await delay(100);
         const closed = [];
         const watch = (name, stream) => stream.on('close', () => closed.push(name)).on('error', () => {});
 
         const noHandshake = watch('no handshake', net.createConnection(port, '127.0.0.1'));
-        const options = { port, host: '127.0.0.1', rejectUnauthorized: false };
+        const options = { port, host: '127.0.0.1', servername: 'localhost', ca: certificate.cert };
         const noLogin = watch('no login', tls.connect(options));
         const left = watch('left', tls.connect(options));
         const device = watch('device', tls.connect(options));
@@ -684,7 +685,8 @@ describe('MQTT server (built-in broker)', function () {
         const adapter = createAdapter({ port, bind: '127.0.0.1', user: '', password: '', defaultQoS: 0 });
         const warnings = [];
         adapter.log.warn = text => warnings.push(text);
-        const server = new MQTTServer(adapter, createCertificate());
+        const certificate = createCertificate();
+        const server = new MQTTServer(adapter, certificate);
         await delay(100);
         for (let i = 0; i < 150; i++) {
             const socket = { remoteAddress: `10.0.0.${i}`, destroy: () => {} };
@@ -700,7 +702,12 @@ describe('MQTT server (built-in broker)', function () {
         const fail = () =>
             server.server.emit('tlsClientError', new Error('bad'), { remoteAddress: '127.0.0.1', destroy: () => {} });
         fail();
-        const handshake = tls.connect({ port, host: '127.0.0.1', rejectUnauthorized: false });
+        const handshake = tls.connect({
+            port,
+            host: '127.0.0.1',
+            servername: 'localhost',
+            ca: certificate.cert,
+        });
         await once(handshake, 'secureConnect');
         await delay(50);
         fail();
