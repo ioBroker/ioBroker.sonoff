@@ -695,5 +695,74 @@ describe('MQTT server (built-in broker)', function () {
                 assert.strictEqual(val(`${id}.POWER`), true);
             }
         });
+
+        // https://github.com/ioBroker/ioBroker.sonoff/issues/676
+        it('keeps a newly reconnected client when the old client closes during updateAlive', async () => {
+            const first = await open(
+                [
+                    'connect',
+                    {
+                        protocolId: 'MQTT',
+                        protocolVersion: 4,
+                        clientId: 'DVES_RACE',
+                        username: 'user',
+                        password: Buffer.from('secret'),
+                        keepalive: 60,
+                        clean: true,
+                        will: { topic: 'tele/DVES_RACE/LWT', payload: Buffer.from('Offline'), qos: 0, retain: false },
+                    },
+                ],
+                publish('stat/DVES_RACE/POWER', 'OFF'),
+            );
+            assert.deepStrictEqual(first.codes, [0]);
+
+            let resolveAlive;
+            let markEntered;
+            const entered = new Promise(done => (markEntered = done));
+            const resume = new Promise(done => (resolveAlive = done));
+            const originalSet = adapter.setForeignStateAsync;
+            let paused = false;
+            adapter.setForeignStateAsync = async (id, stateVal, ack) => {
+                if (!paused && id === 'sonoff.0.DVES_RACE.alive' && stateVal === false) {
+                    paused = true;
+                    markEntered();
+                    await resume;
+                }
+                return originalSet(id, stateVal, ack);
+            };
+
+            first.client.stream.destroy();
+            await entered;
+
+            const second = await open(connect('DVES_RACE', 'secret'), publish('stat/DVES_RACE/POWER', 'OFF'));
+            assert.deepStrictEqual(second.codes, [0]);
+            const oldLwtBefore = adapter.states['sonoff.0.DVES_RACE.LWT']?.val;
+
+            resolveAlive();
+            await delay(100);
+
+            assert.ok(server.clients.DVES_RACE, 'new client must stay registered in server.clients');
+            assert.strictEqual(adapter.states['sonoff.0.info.clients.DVES_RACE'].val, true);
+            assert.strictEqual(adapter.states['sonoff.0.info.connection'].val, 'DVES_RACE');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_RACE.LWT']?.val, oldLwtBefore);
+
+            const commands = [];
+            second.client.on('publish', packet => commands.push(`${packet.topic}=${packet.payload}`));
+            await server.onStateChange('sonoff.0.DVES_RACE.POWER', { val: true, ack: false });
+            await delay(100);
+            assert.deepStrictEqual(commands, ['cmnd/DVES_RACE/POWER=ON']);
+        });
+
+        // https://github.com/ioBroker/ioBroker.sonoff/issues/676
+        it('ignores packets from a client missing from server.clients', async () => {
+            const device = await open(connect('DVES_GHOST', 'secret'), publish('stat/DVES_GHOST/POWER', 'OFF'));
+            assert.deepStrictEqual(device.codes, [0]);
+            assert.strictEqual(val('DVES_GHOST.POWER'), false);
+
+            delete server.clients.DVES_GHOST;
+            device.client.publish(publish('stat/DVES_GHOST/POWER', 'ON')[1]);
+            await delay(100);
+            assert.strictEqual(val('DVES_GHOST.POWER'), false);
+        });
     });
 });
