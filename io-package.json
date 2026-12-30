@@ -285,6 +285,26 @@
       "native": {}
     },
     {
+      "_id": "info.clients",
+      "type": "folder",
+      "common": {
+        "name": {
+          "en": "Connected clients",
+          "de": "Verbundene Clients",
+          "ru": "Подключённые клиенты",
+          "pt": "Clientes conectados",
+          "nl": "Verbonden clients",
+          "fr": "Clients connectés",
+          "it": "Client connessi",
+          "es": "Clientes conectados",
+          "pl": "Połączeni klienci",
+          "uk": "Підключені клієнти",
+          "zh-cn": "已连接的客户端"
+        }
+      },
+      "native": {}
+    },
+    {
       "_id": "info.connection",
       "type": "state",
       "common": {

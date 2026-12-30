@@ -90,6 +90,12 @@ function createAdapter(config) {
             objects[id] = { ...JSON.parse(JSON.stringify(obj)), _id: id };
         },
         getForeignObjectAsync: async id => objects[id] || null,
+        setForeignObjectNotExistsAsync: async (id, obj) => {
+            if (!objects[id]) {
+                await adapter.setForeignObjectAsync(id, obj);
+            }
+        },
+        getAdapterObjectsAsync: async () => ({ ...objects }),
         extendForeignObjectAsync: async (id, obj) => {
             objects[id] = {
                 ...objects[id],

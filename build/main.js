@@ -15,6 +15,7 @@ const adapter_core_1 = require("@iobroker/adapter-core"); // Get common this uti
 const server_1 = __importDefault(require("./lib/server"));
 const bridge_1 = __importDefault(require("./lib/bridge"));
 const checkStates_1 = require("./lib/checkStates");
+const objectHierarchy_1 = require("./lib/objectHierarchy");
 const deviceManager_1 = __importDefault(require("./lib/deviceManager"));
 const firmware_1 = require("./lib/firmware");
 const expertFlags_1 = require("./lib/expertFlags");
@@ -70,6 +71,12 @@ class SonoffAdapter extends adapter_core_1.Adapter {
         });
     }
     async main() {
+        try {
+            await (0, objectHierarchy_1.repairMissingParentFolders)(this);
+        }
+        catch (err) {
+            this.log.warn(`Cannot restore missing parent folders: ${err.message}`);
+        }
         this.deviceManagement = new deviceManager_1.default(this);
         // the states of older versions; new and changed objects are checked from their objectChange on
         this.expertFlags = new expertFlags_1.ExpertFlags(this);

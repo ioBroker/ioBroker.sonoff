@@ -41,6 +41,7 @@ exports.convertValue = convertValue;
 exports.normalizeColor = normalizeColor;
 const datapoints_1 = __importStar(require("./datapoints"));
 const onOff_1 = require("./onOff");
+const objectHierarchy_1 = require("./objectHierarchy");
 const hueCalc = true;
 exports.FORBIDDEN_CHARS = /[\]\\[*,;'"`<>\\?]/g;
 const NO_PREFIX = '';
@@ -151,6 +152,7 @@ class MQTTBase {
     repeatedWarnings = {};
     adapter;
     cacheAddedObjects = {};
+    knownParentObjects = new Set();
     cachedModeExor = {};
     cachedReadColors = {};
     cachePowerObjects = {};
@@ -697,6 +699,11 @@ class MQTTBase {
             this.cachePowerObjects,
             this.cachedCustomTypes,
         ];
+        for (const id of this.knownParentObjects) {
+            if (id === deviceId || id.startsWith(prefix)) {
+                this.knownParentObjects.delete(id);
+            }
+        }
         for (const cache of caches) {
             for (const id of Object.keys(cache)) {
                 if (id === deviceId || id.startsWith(prefix)) {
@@ -762,6 +769,17 @@ class MQTTBase {
     }
     async processTask(task) {
         this.adapter.log.debug(`process task: ${JSON.stringify(task)}`);
+        if (task.data.type === 'state') {
+            const root = `${this.adapter.namespace}.${this.getChannelId(task.id)}`;
+            try {
+                await (0, objectHierarchy_1.ensureParentFolders)(this.adapter, root, task.id, this.knownParentObjects);
+            }
+            catch (err) {
+                // A temporary failure to create a structural folder must not discard a measurement.
+                // A later message will retry the missing parent.
+                this.warnRepeated(`parent ${task.id}`, `Cannot create parent folders of "${task.id}": ${err.message}`);
+            }
+        }
         if (!this.cacheAddedObjects[task.id]) {
             this.cacheAddedObjects[task.id] = true;
             const obj = await this.adapter.getForeignObjectAsync(task.id);
@@ -777,6 +795,11 @@ class MQTTBase {
                 }
             }
             else {
+                if (obj.type !== task.data.type) {
+                    this.warnRepeated(`object ${task.id}`, `Cannot use "${task.id}" as ${task.data.type}: an existing ${obj.type} has that ID`);
+                    delete this.cacheAddedObjects[task.id];
+                    return;
+                }
                 const common = task.data.common;
                 // Objects created by older versions get the current role, so that the type-detector can
                 // recognize the device. A role changed by the user is never in the list and stays as it is.

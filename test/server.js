@@ -15,6 +15,7 @@ const mqttConnection = require('mqtt-connection');
 const { createAdapter, delay } = require('./lib/mqttMock');
 const MQTTServer = require('../build/lib/server').default;
 const MQTTBase = require('../build/lib/mqttBase').default;
+const { repairMissingParentFolders } = require('../build/lib/objectHierarchy');
 
 describe('MQTT client reachability list', function () {
     this.timeout(5000);
@@ -147,6 +148,94 @@ describe('Queue of the received values', function () {
         const id = `sonoff.0.device.${name}`;
         return { id, data: { _id: id, type: 'state', common: { name, type: 'number', role: 'value' }, native: {} } };
     }
+
+    it('creates intermediate folders before storing nested telemetry states', async () => {
+        const { adapter, send } = setup(true);
+        adapter.config.STAT_RESULT = true;
+        await send('plug', 'tele/plug/INFO2', '{"Info2":{"IPAddress":"192.0.2.1"}}');
+        await send('plug', 'tele/plug/STATE', '{"Wifi":{"RSSI":42},"Berry":{"HeapUsed":10}}');
+        await send('plug', 'tele/plug/SENSOR', '{"Meter":{"Temperature":12.5}}');
+        await send('plug', 'stat/plug/RESULT', '{"Dimmer":50}');
+
+        for (const id of ['INFO', 'INFO.Info2', 'STATE', 'STATE.Wifi', 'STATE.Berry', 'SENSOR', 'SENSOR.Meter', 'RESULT']) {
+            assert.equal(adapter.objects[`sonoff.0.plug.${id}`]?.type, 'folder', id);
+        }
+        assert.equal(adapter.states['sonoff.0.plug.SENSOR.Meter.Temperature']?.val, 12.5);
+        assert.equal(adapter.states['sonoff.0.plug.STATE.Wifi.RSSI']?.val, 42);
+    });
+
+    it('keeps existing groups and conflicting scalar states unchanged', async () => {
+        const { adapter, broker, send } = setup(true);
+        const existing = {
+            type: 'channel',
+            common: { name: 'Custom group' },
+            native: { marker: true },
+        };
+        await adapter.setForeignObjectAsync('sonoff.0.plug.SENSOR', existing);
+        const scalar = {
+            type: 'state',
+            common: { name: 'Existing scalar', type: 'string', role: 'text', read: true, write: false },
+            native: { marker: true },
+        };
+        await adapter.setForeignObjectAsync('sonoff.0.plug.SENSOR.Meter', scalar);
+        await adapter.setForeignStateAsync('sonoff.0.plug.SENSOR.Meter', 'keep', true);
+        await send('plug', 'tele/plug/SENSOR', '{"Meter":{"Temperature":12.5},"Other":{"Temperature":13}}');
+        assert.deepEqual(adapter.objects['sonoff.0.plug.SENSOR'], { ...existing, _id: 'sonoff.0.plug.SENSOR' });
+        assert.deepEqual(adapter.objects['sonoff.0.plug.SENSOR.Meter'], { ...scalar, _id: 'sonoff.0.plug.SENSOR.Meter' });
+        assert.equal(adapter.states['sonoff.0.plug.SENSOR.Meter'].val, 'keep');
+        assert.equal(adapter.states['sonoff.0.plug.SENSOR.Meter.Temperature'].val, 12.5);
+
+        // The inverse shape conflict must not turn a group created by a previous JSON message into a state.
+        const other = 'sonoff.0.plug.SENSOR.Other';
+        broker.updateState({ id: other, data: { ...scalar, _id: other } }, 'new scalar');
+        await delay(50);
+        assert.equal(adapter.objects[other].type, 'folder');
+        assert.equal(adapter.states[other], undefined);
+        assert.equal(adapter.states[`${other}.Temperature`].val, 13);
+    });
+
+    it('restores retained groups without inventing device roots or touching existing data', async () => {
+        const adapter = createAdapter({ defaultQoS: 0 });
+        const root = 'sonoff.0.retained.device';
+        await adapter.setForeignObjectAsync(root, {
+            type: 'channel', common: { name: 'Retained device' }, native: { clientId: 'retained.device' },
+        });
+        const id = `${root}.SENSOR.Meter.Temperature`;
+        await adapter.setForeignObjectAsync(id, {
+            type: 'state', common: { name: 'Custom temperature', type: 'number', role: 'value.temperature' }, native: {},
+        });
+        await adapter.setForeignStateAsync(id, 17.5, true);
+        const stateObject = JSON.parse(JSON.stringify(adapter.objects[id]));
+        const state = { ...adapter.states[id] };
+        await adapter.setForeignObjectAsync('sonoff.0.orphan.STATE.RSSI', { type: 'state', common: { name: 'Orphan' }, native: {} });
+        await adapter.setForeignObjectAsync('sonoff.1.other.STATE.RSSI', { type: 'state', common: { name: 'Foreign' }, native: {} });
+        await repairMissingParentFolders(adapter);
+        assert.equal(adapter.objects[`${root}.SENSOR`].type, 'folder');
+        assert.equal(adapter.objects[`${root}.SENSOR.Meter`].type, 'folder');
+        assert.deepEqual(adapter.objects[id], stateObject);
+        assert.deepEqual(adapter.states[id], state);
+        assert.equal(adapter.objects['sonoff.0.retained'], undefined);
+        assert.equal(adapter.objects['sonoff.0.orphan'], undefined);
+        assert.equal(adapter.objects['sonoff.1.other'], undefined);
+        const previous = JSON.parse(JSON.stringify(adapter.objects));
+        await repairMissingParentFolders(adapter);
+        assert.deepEqual(adapter.objects, previous, 'repair must be idempotent');
+    });
+
+    it('recreates nested groups after device objects are forgotten', async () => {
+        const { adapter, broker, send } = setup(true);
+        await send('plug', 'tele/plug/SENSOR', '{"Meter":{"Temperature":12}}');
+        for (const id of Object.keys(adapter.objects)) {
+            if (id.startsWith('sonoff.0.plug.')) {
+                await adapter.delForeignObjectAsync(id);
+            }
+        }
+        broker.forgetObjects('sonoff.0.plug');
+        await send('plug', 'tele/plug/SENSOR', '{"Meter":{"Temperature":13}}');
+        assert.equal(adapter.objects['sonoff.0.plug.SENSOR'].type, 'folder');
+        assert.equal(adapter.objects['sonoff.0.plug.SENSOR.Meter'].type, 'folder');
+        assert.equal(adapter.states['sonoff.0.plug.SENSOR.Meter.Temperature'].val, 13);
+    });
 
     it('processes every value once if new ones arrive just when the queue got empty', async () => {
         const { adapter, broker } = setup();
