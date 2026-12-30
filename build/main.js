@@ -71,6 +71,8 @@ class SonoffAdapter extends adapter_core_1.Adapter {
         });
     }
     async main() {
+        // On the slave of a redundant pair everything is loaded, but the devices or the broker are only connected to the master
+        await this.redundancy?.whenActive?.();
         try {
             await (0, objectHierarchy_1.repairMissingParentFolders)(this);
         }

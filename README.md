@@ -229,6 +229,8 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@Voodoo2man) Create missing parent folders for nested device states and the client list, also in existing installations.
+* (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds, only the master has the connection to the devices or to the broker
+* (@GermanBluefox) The instance was killed after a second when it was stopped with connected devices: the open connections are closed now
 
 ### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets
