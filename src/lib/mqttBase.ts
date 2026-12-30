@@ -1,6 +1,7 @@
 import types, { autoLegacyRoles, autoRoles, legacyRoles } from './datapoints';
 import type { SonoffAdapterConfig } from '../types';
 import { learnStateTexts, parseOnOff, type StateTexts } from './onOff';
+import { ensureParentFolders } from './objectHierarchy';
 
 const hueCalc = true;
 export const FORBIDDEN_CHARS = /[\]\\[*,;'"`<>\\?]/g;
@@ -193,6 +194,7 @@ export default abstract class MQTTBase {
     protected readonly adapter: ioBroker.Adapter;
 
     protected readonly cacheAddedObjects: { [id: string]: boolean } = {};
+    private readonly knownParentObjects = new Set<string>();
     protected readonly cachedModeExor: { [id: string]: boolean } = {};
     protected readonly cachedReadColors: { [id: string]: Promise<boolean> } = {};
     protected readonly cachePowerObjects: { [id: string]: true } = {};
@@ -865,6 +867,11 @@ export default abstract class MQTTBase {
             this.cachePowerObjects,
             this.cachedCustomTypes,
         ];
+        for (const id of this.knownParentObjects) {
+            if (id === deviceId || id.startsWith(prefix)) {
+                this.knownParentObjects.delete(id);
+            }
+        }
         for (const cache of caches) {
             for (const id of Object.keys(cache)) {
                 if (id === deviceId || id.startsWith(prefix)) {
@@ -937,6 +944,16 @@ export default abstract class MQTTBase {
 
     private async processTask(task: Task): Promise<void> {
         this.adapter.log.debug(`process task: ${JSON.stringify(task)}`);
+        if (task.data.type === 'state') {
+            const root = `${this.adapter.namespace}.${this.getChannelId(task.id)}`;
+            try {
+                await ensureParentFolders(this.adapter, root, task.id, this.knownParentObjects);
+            } catch (err) {
+                // A temporary failure to create a structural folder must not discard a measurement.
+                // A later message will retry the missing parent.
+                this.warnRepeated(`parent ${task.id}`, `Cannot create parent folders of "${task.id}": ${err.message}`);
+            }
+        }
         if (!this.cacheAddedObjects[task.id]) {
             this.cacheAddedObjects[task.id] = true;
             const obj = await this.adapter.getForeignObjectAsync(task.id);
@@ -950,6 +967,14 @@ export default abstract class MQTTBase {
                     delete this.cacheAddedObjects[task.id];
                 }
             } else {
+                if (obj.type !== task.data.type) {
+                    this.warnRepeated(
+                        `object ${task.id}`,
+                        `Cannot use "${task.id}" as ${task.data.type}: an existing ${obj.type} has that ID`,
+                    );
+                    delete this.cacheAddedObjects[task.id];
+                    return;
+                }
                 const common = (task.data as ioBroker.StateObject).common;
                 // Objects created by older versions get the current role, so that the type-detector can
                 // recognize the device. A role changed by the user is never in the list and stays as it is.

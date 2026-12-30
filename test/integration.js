@@ -5,6 +5,7 @@
 'use strict';
 
 const path = require('path');
+const assert = require('node:assert/strict');
 const { tests } = require('@iobroker/testing');
 
 // Test MQTT client
@@ -785,6 +786,74 @@ tests.integration(path.join(__dirname, '..'), {
                 if (receivedMessage !== '80') {
                     throw new Error(`Expected message '80', but got '${receivedMessage}'`);
                 }
+            });
+        });
+
+        suite('Object hierarchy', getHarness => {
+            let harness;
+            const device = 'sonoff.0.retained';
+            const stateId = `${device}.SENSOR.Meter.Temperature`;
+            const fixtureValue = 17.5;
+            let client;
+
+            before(async function () {
+                this.timeout(60000);
+                harness = getHarness();
+                // The old installation contains real data points, but the intermediate objects are absent.
+                await harness.objects.setObjectAsync(device, {
+                    type: 'channel', common: { name: 'Retained device' }, native: { clientId: 'retained' },
+                });
+                await harness.objects.setObjectAsync(stateId, {
+                    type: 'state',
+                    common: { name: 'Custom temperature', type: 'number', role: 'value.temperature', read: true, write: false },
+                    native: { retained: true },
+                });
+                await harness.states.setStateAsync(stateId, { val: fixtureValue, ack: true });
+                await harness.changeAdapterConfig('sonoff', {
+                    native: { user: 'user', password: 'pass1', checkFirmware: false, OBJ_TREE: true, TELE_SENSOR: true },
+                });
+                await harness.startAdapterAndWait();
+                client = new MqttClient(null, null, { name: 'fixture', user: 'user', pass: 'pass1' });
+            });
+
+            after(() => client?.stop());
+
+            it('repairs old object groups and creates new ones for real MQTT telemetry', async function () {
+                this.timeout(10000);
+                const waitForObject = async id => {
+                    for (let i = 0; i < 50; i++) {
+                        const object = await harness.objects.getObjectAsync(id);
+                        if (object) {
+                            return object;
+                        }
+                        await new Promise(resolve => setTimeout(resolve, 100));
+                    }
+                    throw new Error(`Missing object: ${id}`);
+                };
+                assert.equal((await waitForObject('sonoff.0.info.clients')).type, 'folder');
+                assert.equal((await waitForObject(`${device}.SENSOR`)).type, 'folder');
+                assert.equal((await waitForObject(`${device}.SENSOR.Meter`)).type, 'folder');
+                const original = await harness.objects.getObjectAsync(stateId);
+                assert.equal(original.common.name, 'Custom temperature');
+                assert.equal(original.native.retained, true);
+                assert.equal((await harness.states.getStateAsync(stateId)).val, fixtureValue);
+
+                await waitForObject('sonoff.0.info.clients.fixture');
+                await new Promise((resolve, reject) => {
+                    client.publish('tele/fixture/SENSOR', '{"Meter":{"Temperature":19}}', error => error ? reject(error) : resolve());
+                });
+                const newState = 'sonoff.0.fixture.SENSOR.Meter.Temperature';
+                await waitForObject(newState);
+                assert.equal((await harness.objects.getObjectAsync('sonoff.0.fixture')).type, 'channel');
+                assert.equal((await harness.objects.getObjectAsync('sonoff.0.fixture.SENSOR')).type, 'folder');
+                assert.equal((await harness.objects.getObjectAsync('sonoff.0.fixture.SENSOR.Meter')).type, 'folder');
+                for (let i = 0; i < 20; i++) {
+                    if ((await harness.states.getStateAsync(newState))?.val === 19) {
+                        return;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                }
+                assert.equal((await harness.states.getStateAsync(newState))?.val, 19);
             });
         });
 

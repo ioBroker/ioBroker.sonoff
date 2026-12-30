@@ -10,6 +10,7 @@ import MQTTServer from './lib/server';
 import MQTTBridge from './lib/bridge';
 import type MQTTBase from './lib/mqttBase';
 import { findShortenedStates } from './lib/checkStates';
+import { repairMissingParentFolders } from './lib/objectHierarchy';
 import SonoffDeviceManagement from './lib/deviceManager';
 import { fetchLatestTasmotaVersion } from './lib/firmware';
 import { ExpertFlags } from './lib/expertFlags';
@@ -71,6 +72,11 @@ export class SonoffAdapter extends Adapter {
     }
 
     private async main(): Promise<void> {
+        try {
+            await repairMissingParentFolders(this);
+        } catch (err) {
+            this.log.warn(`Cannot restore missing parent folders: ${(err as Error).message}`);
+        }
         this.deviceManagement = new SonoffDeviceManagement(this);
         // the states of older versions; new and changed objects are checked from their objectChange on
         this.expertFlags = new ExpertFlags(this);

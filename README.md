@@ -227,6 +227,9 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
+### **WORK IN PROGRESS**
+* (@Voodoo2man) Create missing parent folders for nested device states and the client list, also in existing installations.
+
 ### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets
 * (@Schimi1983) Fixed: a device with a wrong user or password gets the return code 4
