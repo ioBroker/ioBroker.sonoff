@@ -605,12 +605,13 @@ describe('MQTT server (built-in broker)', function () {
         it(`closes the open connections when it is stopped${secure ? ' (TLS)' : ''}`, async () => {
             const port = await getFreePort();
             const adapter = createAdapter({ port, bind: '127.0.0.1', user: '', password: '', defaultQoS: 0 });
-            const server = new MQTTServer(adapter, secure ? createCertificate() : undefined);
+            const certificate = secure ? createCertificate() : undefined;
+            const server = new MQTTServer(adapter, certificate);
             await delay(100);
 
             const connect = () =>
-                secure
-                    ? tls.connect({ port, host: '127.0.0.1', rejectUnauthorized: false })
+                certificate
+                    ? tls.connect({ port, host: '127.0.0.1', servername: 'localhost', ca: certificate.cert })
                     : net.createConnection(port, '127.0.0.1');
             const device = connect();
             const client = mqttConnection(device);
