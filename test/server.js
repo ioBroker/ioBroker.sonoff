@@ -6,6 +6,7 @@
 
 const assert = require('node:assert');
 const crypto = require('node:crypto');
+const { once } = require('node:events');
 const net = require('node:net');
 const tls = require('node:tls');
 // creates the self-signed certificate like js-controller does for the default certificates of ioBroker
@@ -544,6 +545,22 @@ function connectOnce(port, clientId, password, secure) {
     });
 }
 
+/** Holds the timers for the login (30 seconds), so that a test can run them at once with "cb". Returns the active ones */
+function holdLoginTimers(adapter) {
+    const timers = new Set();
+    const { setTimeout: start, clearTimeout: stop } = adapter;
+    adapter.setTimeout = (cb, ms, ...args) => {
+        if (ms !== 30_000) {
+            return start(cb, ms, ...args);
+        }
+        const timer = { cb };
+        timers.add(timer);
+        return timer;
+    };
+    adapter.clearTimeout = timer => (timers.has(timer) ? timers.delete(timer) : stop(timer));
+    return timers;
+}
+
 describe('MQTT server (built-in broker)', function () {
     this.timeout(10000);
 
@@ -670,6 +687,93 @@ describe('MQTT server (built-in broker)', function () {
         assert.ok(!adapter.objects['sonoff.0.plain'], 'no device may be created');
 
         await server.destroy();
+    });
+
+    it('limits the time for the handshake and the login over TLS', async () => {
+        const port = await getFreePort();
+        const adapter = createAdapter({ port, bind: '127.0.0.1', user: 'user', password: 'secret', defaultQoS: 0 });
+        const loginTimers = holdLoginTimers(adapter);
+        const certificate = createCertificate();
+        const server = new MQTTServer(adapter, certificate);
+        await delay(100);
+        const closed = [];
+        const watch = (name, stream) => stream.on('close', () => closed.push(name)).on('error', () => {});
+
+        const noHandshake = watch('no handshake', net.createConnection(port, '127.0.0.1'));
+        const options = { port, host: '127.0.0.1', servername: 'localhost', ca: certificate.cert };
+        const noLogin = watch('no login', tls.connect(options));
+        const left = watch('left', tls.connect(options));
+        const device = watch('device', tls.connect(options));
+        const client = mqttConnection(device);
+        client.connect({
+            protocolId: 'MQTT',
+            protocolVersion: 4,
+            clientId: 'DVES_1',
+            username: 'user',
+            password: Buffer.from('secret'),
+        });
+        const [connack] = await once(client, 'connack');
+        assert.strictEqual(connack.returnCode, 0);
+        await delay(100);
+        left.destroy();
+        await delay(100);
+        assert.strictEqual(loginTimers.size, 2, 'only the ones which are connected without a login');
+
+        [...loginTimers].forEach(timer => timer.cb());
+        await delay(100);
+        assert.deepStrictEqual(closed.sort(), ['left', 'no handshake', 'no login']);
+        assert.strictEqual(loginTimers.size, 0);
+
+        [noHandshake, noLogin, device].forEach(stream => stream.destroy());
+        await server.destroy();
+    });
+
+    it('warns about 100 addresses with TLS problems at most, and not about its own stop', async () => {
+        const port = await getFreePort();
+        const adapter = createAdapter({ port, bind: '127.0.0.1', user: '', password: '', defaultQoS: 0 });
+        const warnings = [];
+        adapter.log.warn = text => warnings.push(text);
+        const certificate = createCertificate();
+        const server = new MQTTServer(adapter, certificate);
+        await delay(100);
+        for (let i = 0; i < 150; i++) {
+            const socket = { remoteAddress: `10.0.0.${i}`, destroy: () => {} };
+            server.server.emit('tlsClientError', new Error('wrong version number'), socket);
+        }
+        assert.strictEqual(warnings.length, 101);
+        assert.match(warnings[99], /^TLS connection from 10\.0\.0\.99 failed: wrong version number/);
+        assert.match(warnings[100], /^More than 100 different clients could not log in\. .* from 10\.0\.0\.100 failed/);
+
+        warnings.length = 0;
+        server.repeatedWarnings = {};
+        // reported again after a login, but not after a handshake without one
+        const fail = () =>
+            server.server.emit('tlsClientError', new Error('bad'), { remoteAddress: '127.0.0.1', destroy: () => {} });
+        fail();
+        const handshake = tls.connect({
+            port,
+            host: '127.0.0.1',
+            servername: 'localhost',
+            ca: certificate.cert,
+        });
+        await once(handshake, 'secureConnect');
+        await delay(50);
+        fail();
+        assert.strictEqual(warnings.length, 1);
+        assert.strictEqual(await connectOnce(port, 'DVES_1', '', true), 0);
+        fail();
+        assert.strictEqual(warnings.length, 2);
+        handshake.destroy();
+
+        warnings.length = 0;
+        server.repeatedWarnings = {};
+        const stream = net.createConnection(port, '127.0.0.1').on('error', () => {});
+        await once(stream, 'connect');
+        await delay(50);
+        await server.destroy();
+        await delay(50);
+        assert.ok(stream.destroyed);
+        assert.deepStrictEqual(warnings, []);
     });
 
     describe('with a password', () => {
@@ -819,6 +923,245 @@ describe('MQTT server (built-in broker)', function () {
             assert.strictEqual(val('DVES_1.alive'), false);
             assert.strictEqual(val('DVES_1.POWER'), undefined);
             assert.ok(!adapter.objects['sonoff.0.DVES_2']);
+        });
+
+        describe('limits before the login', () => {
+            // the limits of server.ts
+            const MAX_LOGIN_SIZE = 100_000;
+            const MAX_PENDING_LOGINS = 500;
+            const MAX_LOGIN_WARNINGS = 100;
+
+            let warnings;
+            let debugs;
+            let loginTimers;
+
+            beforeEach(() => {
+                warnings = [];
+                debugs = [];
+                loginTimers = holdLoginTimers(adapter);
+                adapter.log.warn = text => warnings.push(text);
+                adapter.log.debug = text => debugs.push(text);
+            });
+
+            /** Opens a connection without the MQTT parser and sends the bytes one after the other */
+            async function openRaw(...chunks) {
+                const stream = net.createConnection(port, '127.0.0.1');
+                streams.push(stream);
+                const result = { stream, closed: false, received: Buffer.alloc(0) };
+                stream.on('data', data => (result.received = Buffer.concat([result.received, data])));
+                stream.on('close', () => (result.closed = true));
+                stream.on('error', () => {});
+                await new Promise(resolve => stream.on('connect', resolve));
+                stream.setNoDelay(true);
+                for (const chunk of chunks) {
+                    stream.write(Buffer.from(chunk));
+                    await delay(5);
+                }
+                await delay(50);
+                return result;
+            }
+
+            const text = value => [Buffer.from([value.length >> 8, value.length & 0xff]), Buffer.from(value)];
+
+            /** CONNECT whose content has exactly the given size, filled up with the topic and the payload of the will */
+            function connectWithSize(size) {
+                const start = [...text('MQTT'), Buffer.from([4, 0xc6, 0, 60]), ...text('DVES_1')];
+                const end = [...text('user'), ...text('secret')];
+                const rest = size - Buffer.concat([...start, ...end]).length - 4;
+                const payload = 'x'.repeat(Math.min(rest - 20, 60_000));
+                const content = [...start, ...text('t'.repeat(rest - payload.length)), ...text(payload), ...end];
+                return Buffer.concat([Buffer.from([0x10, ...lengthBytes(size)]), ...content]);
+            }
+
+            /** Remaining length of an MQTT packet */
+            const lengthBytes = size => (size < 128 ? [size] : [(size % 128) | 0x80, ...lengthBytes(size >> 7)]);
+
+            it('closes a connection which does not log in within 30 seconds', async () => {
+                const silent = await openRaw();
+                const slow = await openRaw(connectWithSize(1000).subarray(0, 500));
+                assert.strictEqual(loginTimers.size, 2);
+                assert.ok(!silent.closed && !slow.closed);
+
+                const device = await open(connect('DVES_1', 'secret'), publish('stat/DVES_1/POWER', 'ON'));
+                assert.strictEqual(loginTimers.size, 2, 'a device which has logged in may stay connected');
+
+                [...loginTimers].forEach(timer => timer.cb());
+                await delay(50);
+                assert.ok(silent.closed && slow.closed);
+                assert.strictEqual(loginTimers.size, 0);
+                assert.ok(!device.closed);
+                assert.strictEqual(val('DVES_1.alive'), true);
+            });
+
+            it('forgets a connection which was closed or refused before the login', async () => {
+                const closed = await openRaw();
+                closed.stream.destroy();
+                await open(connect('DVES_1', 'wrong'));
+                await delay(50);
+                assert.strictEqual(loginTimers.size, 0);
+            });
+
+            it('accepts a login of up to 100000 bytes, also in many parts', async () => {
+                const accepted = await openRaw(connectWithSize(MAX_LOGIN_SIZE));
+                assert.deepStrictEqual([...accepted.received], [0x20, 2, 0, 0]);
+                accepted.stream.destroy();
+
+                const small = connectWithSize(200);
+                const parts = await openRaw(...[...small.subarray(0, 8)].map(byte => [byte]), small.subarray(8));
+                // the server knows the session of the first connection
+                assert.deepStrictEqual([...parts.received], [0x20, 2, 1, 0]);
+            });
+
+            it('closes a connection with a larger login or another first packet at once', async () => {
+                const packets = {
+                    'CONNECT with 100001 bytes': [0x10, 0xa1, 0x8d, 0x06],
+                    'CONNECT with 256 MB': [0x10, 0xff, 0xff, 0xff, 0x7f],
+                    'CONNECT with 2 MB': [0x10, 0x80, 0x80, 0x80, 0x01],
+                    'CONNECT with a wrong length': [0x10, 0xff, 0xff, 0xff, 0xff],
+                    'PUBLISH with 256 MB': [0x30, 0xff, 0xff, 0xff, 0x7f],
+                    'TLS on the port without TLS': [0x16, 0x03, 0x01, 0x02, 0x00],
+                    HTTP: Buffer.from('GET / HTTP/1.1'),
+                };
+                for (const [name, bytes] of Object.entries(packets)) {
+                    const { closed, received } = await openRaw(bytes);
+                    assert.ok(closed, name);
+                    assert.strictEqual(received.length, 0, name);
+                }
+                assert.ok((await openRaw([0x10], [0xa1], [0x8d], [0x06])).closed, 'length in parts');
+                // the login behind another packet is not processed either
+                assert.ok((await openRaw(Buffer.concat([Buffer.from([0xc0, 0]), connectWithSize(200)]))).closed);
+                assert.ok(!adapter.objects['sonoff.0.DVES_1']);
+                assert.strictEqual(loginTimers.size, 0);
+                assert.deepStrictEqual(warnings, []);
+            });
+
+            it('does not limit the messages after the login', async () => {
+                const payload = Buffer.from(JSON.stringify({ Text: 'x'.repeat(2 * MAX_LOGIN_SIZE) }));
+                const topic = Buffer.concat(text('tele/DVES_1/SENSOR'));
+                const size = lengthBytes(topic.length + payload.length);
+                const message = Buffer.concat([Buffer.from([0x30, ...size]), topic, payload]);
+                const device = await openRaw(connectWithSize(200), message);
+                await delay(100);
+                assert.ok(!device.closed);
+                assert.strictEqual(val('DVES_1.Text')?.length, 2 * MAX_LOGIN_SIZE);
+            });
+
+            it('closes a connection which sends its login in more than 1000 parts', async () => {
+                // TCP could join the parts, so they are passed to the server directly
+                const sendInParts = parts => {
+                    const socket = emitConnection('10.0.0.1', parts);
+                    // 3 bytes for the type and the length of the packet
+                    connectWithSize(parts - 3).forEach(byte => socket.emit('data', Buffer.from([byte])));
+                    return socket;
+                };
+                assert.ok(!sendInParts(1000).destroyed);
+                assert.ok(sendInParts(1001).destroyed);
+            });
+
+            /** Passes a connection of the given address to the server which never sends or receives anything */
+            function emitConnection(remoteAddress, remotePort) {
+                const socket = new net.Socket();
+                Object.defineProperties(socket, {
+                    remoteAddress: { value: remoteAddress },
+                    remotePort: { value: remotePort },
+                });
+                streams.push(socket);
+                server.server.emit('connection', socket);
+                return socket;
+            }
+
+            it('closes the oldest connection if too many wait for their login', async () => {
+                const waiting = [];
+                for (let i = 0; i < MAX_PENDING_LOGINS; i++) {
+                    waiting.push(emitConnection('127.0.0.1', i));
+                }
+                assert.strictEqual(loginTimers.size, MAX_PENDING_LOGINS);
+                assert.deepStrictEqual(warnings, []);
+
+                const device = await open(connect('DVES_1', 'secret'));
+                assert.deepStrictEqual(device.codes, [0], 'a new device must still get its connection');
+                assert.ok(waiting[0].destroyed);
+                assert.strictEqual(loginTimers.size, MAX_PENDING_LOGINS - 1);
+                emitConnection('127.0.0.1', 1000);
+                assert.ok(!waiting[1].destroyed);
+                emitConnection('127.0.0.1', 1001);
+                assert.ok(waiting[1].destroyed);
+                assert.strictEqual(waiting.filter(socket => socket.destroyed).length, 2);
+                assert.strictEqual(loginTimers.size, MAX_PENDING_LOGINS);
+                assert.strictEqual(warnings.length, 1, warnings.join('\n'));
+                assert.match(
+                    warnings[0],
+                    /^More than 500 connections wait for their login, 500 of them from 127\.0\.0\.1/,
+                );
+                assert.ok(!device.closed);
+            });
+
+            it('keeps a waiting device if another client opens too many connections', async () => {
+                const first = emitConnection('10.0.0.2', 1);
+                const flood = [];
+                for (let i = 0; i < MAX_PENDING_LOGINS; i++) {
+                    flood.push(emitConnection('10.0.0.1', i));
+                }
+                const second = emitConnection('10.0.0.3', 1);
+                for (let i = 0; i < MAX_PENDING_LOGINS; i++) {
+                    flood.push(emitConnection('10.0.0.1', MAX_PENDING_LOGINS + i));
+                }
+                assert.ok(!first.destroyed && !second.destroyed);
+                assert.strictEqual(flood.filter(socket => socket.destroyed).length, MAX_PENDING_LOGINS + 2);
+                assert.ok(!flood.at(-1).destroyed);
+                assert.strictEqual(loginTimers.size, MAX_PENDING_LOGINS);
+            });
+
+            it('still reads the data of a client which is already gone', () => {
+                // the address is not available anymore, the socket closes by itself
+                const sockets = [emitConnection(undefined, undefined), emitConnection(undefined, undefined)];
+                assert.ok(sockets.every(socket => !socket.destroyed));
+                assert.strictEqual(loginTimers.size, 0);
+            });
+
+            it('does not lose a connection if a client uses its port again', async () => {
+                const old = emitConnection('10.0.0.1', 1);
+                const [oldTimer] = loginTimers;
+                const current = emitConnection('10.0.0.1', 1);
+                assert.ok(old.destroyed);
+                assert.ok(!loginTimers.has(oldTimer));
+                await delay(50);
+                assert.strictEqual(loginTimers.size, 1);
+                [...loginTimers][0].cb();
+                assert.ok(current.destroyed);
+            });
+
+            it('warns about 100 clients at most and shortens long client IDs', async () => {
+                await open(connect('x'.repeat(1000), 'wrong'));
+                assert.strictEqual(warnings.length, 1);
+                assert.ok(warnings[0].startsWith(`Client [${'x'.repeat(64)}...] has invalid password`), warnings[0]);
+
+                for (let i = 1; i < MAX_LOGIN_WARNINGS + 20; i++) {
+                    assert.strictEqual(await connectOnce(port, `random_${i}`, 'wrong'), 4);
+                }
+                assert.strictEqual(warnings.length, MAX_LOGIN_WARNINGS + 1);
+                assert.match(
+                    warnings.at(-1),
+                    /^More than 100 different clients could not log in\. The last one: Client \[random_100\]/,
+                );
+                assert.strictEqual(Object.keys(server.repeatedWarnings).length, MAX_LOGIN_WARNINGS + 1);
+                assert.ok(debugs.some(text => text.includes('Client [random_119] has invalid password')));
+
+                // after one hour every client gets its own warning again
+                Object.values(server.repeatedWarnings).forEach(warning => (warning.lastWarning -= 3_600_000));
+                await connectOnce(port, 'random_200', 'wrong');
+                assert.match(warnings.at(-1), /^Client \[random_200\]/);
+            });
+
+            it('closes the connections without a login when the instance stops', async () => {
+                const waiting = await openRaw();
+                await server.destroy();
+                await delay(50);
+                assert.ok(waiting.closed);
+                assert.strictEqual(loginTimers.size, 0);
+                server = new MQTTServer(adapter);
+                await delay(100);
+            });
         });
 
         it('treats a client ID like "constructor" as any other', async () => {

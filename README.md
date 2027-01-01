@@ -232,6 +232,8 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 * (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds, only the master has the connection to the devices or to the broker
 * (@GermanBluefox) The instance was killed after a second when it was stopped with connected devices: the open connections are closed now
 * (@reloxx13) Fixed: a device that reconnected while its previous connection was closing could remain missing from `info.connection` and stop receiving commands until it reconnected again (#676)
+* (@Schimi1983) Added limits for the built-in MQTT server: a connection must log in within 30 seconds with a login packet of at most 100 KB, and only 500 connections may wait for their login at the same time
+* (@Schimi1983) At most 100 clients with a failed login and 100 addresses with a failed TLS connection get their own warning per hour, all others share one. Very long client IDs are shortened in it
 
 ### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets
