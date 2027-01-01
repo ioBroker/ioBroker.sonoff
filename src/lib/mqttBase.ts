@@ -1002,8 +1002,9 @@ export default abstract class MQTTBase {
                     if (updateRole) {
                         obj.common.role = common.role;
                         obj.common.write = common.write;
+                        // missing in the older versions, but the user can have set e.g. "m³" for a gas meter
                         for (const attr of ['unit', 'min', 'max'] as const) {
-                            if (common[attr] !== undefined) {
+                            if (common[attr] !== undefined && obj.common[attr] === undefined) {
                                 (obj.common as Record<string, unknown>)[attr] = common[attr];
                             }
                         }

@@ -208,7 +208,8 @@ Since version 5.0 the objects get roles which the type-detector recognizes corre
   * diagnostic values (`Heap`, `LoadAvg`, `Wifi_Channel`, `HTTP_API`, ...): `info.status`, `UptimeSec`: `value.interval`, `Wifi_Signal`: `value.rssi`
   * `POWER`, `POWER1`... with `switch.power`: `switch`
   * `RGB_POWER`, `WW_POWER`, `CW_POWER`: `switch.mode.color`, `switch.mode.white`, `switch.mode.coldwhite`, `Fade`, `modeLedExor`, `modeReadColors`: `switch.setting`, `Scheme`: `level.effect`, `CT`: `level.color.temperature`
-  * `Today`, `Yesterday`: `value.energy.consumed`, `Vcc`: `value.voltage.vcc`, `DewPoint`: `value.temperature.dewpoint`
+  * energy counters (changed after 5.5.2): `Total`, `Total_in`: `value.energy.consumed`, `Today`, `Yesterday`, `TodaySumImport`: `value.energy`, `Total_out`, `TodaySumExport`, `ExportActive`: `value.energy.produced`
+  * `Vcc`: `value.voltage.vcc`, `DewPoint`: `value.temperature.dewpoint`
   * automatically created states: texts `text`, writable numbers `state` (before `level`)
 
 A device with several relays (`POWER1`, `POWER2`, ...) in one channel is still detected only as one device, as the type-detector finds every device type only once per channel.
@@ -234,6 +235,7 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 * (@reloxx13) Fixed: a device that reconnected while its previous connection was closing could remain missing from `info.connection` and stop receiving commands until it reconnected again (#676)
 * (@Schimi1983) Added limits for the built-in MQTT server: a connection must log in within 30 seconds with a login packet of at most 100 KB, and only 500 connections may wait for their login at the same time
 * (@Schimi1983) At most 100 clients with a failed login and 100 addresses with a failed TLS connection get their own warning per hour, all others share one. Very long client IDs are shortened in it
+* (@Schimi1983) Energy counters in kWh have the current roles: `Total`, `Total_in`: `value.energy.consumed`, `Today`, `Yesterday`, `TodaySumImport`: `value.energy`, `Total_out`, `TodaySumExport`, `ExportActive`: `value.energy.produced`. `Power` of an installation older than 3.3 gets `value.power`. So the type-detector takes `Total` and not `Yesterday` as the consumption of a socket and finds its power. The roles of existing states are updated, a role or unit changed by you is kept. Scripts, visualizations and aliases which select these states by their role must be adjusted
 
 ### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets
