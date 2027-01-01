@@ -187,6 +187,13 @@
     "platform": "Javascript/Node.js",
     "mode": "daemon",
     "compact": true,
+    "redundancy": {
+      "supportedModes": [
+        "cold",
+        "warm"
+      ],
+      "mode": "warm"
+    },
     "declareUsedResources": true,
     "enabled": true,
     "readme": "https://github.com/ioBroker/ioBroker.sonoff/blob/master/README.md",

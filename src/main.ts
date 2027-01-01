@@ -72,6 +72,9 @@ export class SonoffAdapter extends Adapter {
     }
 
     private async main(): Promise<void> {
+        // On the slave of a redundant pair everything is loaded, but the devices or the broker are only connected to the master
+        await (this as { redundancy?: { whenActive?: () => Promise<void> } }).redundancy?.whenActive?.();
+
         try {
             await repairMissingParentFolders(this);
         } catch (err) {

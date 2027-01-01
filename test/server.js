@@ -601,6 +601,54 @@ describe('MQTT server (built-in broker)', function () {
         await server.destroy();
     });
 
+    for (const secure of [false, true]) {
+        it(`closes the open connections when it is stopped${secure ? ' (TLS)' : ''}`, async () => {
+            const port = await getFreePort();
+            const adapter = createAdapter({ port, bind: '127.0.0.1', user: '', password: '', defaultQoS: 0 });
+            const certificate = secure ? createCertificate() : undefined;
+            const server = new MQTTServer(adapter, certificate);
+            await delay(100);
+
+            const connect = () =>
+                certificate
+                    ? tls.connect({ port, host: '127.0.0.1', servername: 'localhost', ca: certificate.cert })
+                    : net.createConnection(port, '127.0.0.1');
+            const device = connect();
+            const client = mqttConnection(device);
+            client.on('error', () => {});
+            const connected = new Promise(resolve => client.on('connack', resolve));
+            device.on(secure ? 'secureConnect' : 'connect', () =>
+                client.connect({
+                    protocolId: 'MQTT',
+                    protocolVersion: 4,
+                    clientId: 'DVES_1',
+                    keepalive: 60,
+                    clean: true,
+                    will: { topic: 'tele/DVES_1/LWT', payload: 'Offline', qos: 0, retain: false },
+                }),
+            );
+            await connected;
+            client.publish({ topic: 'stat/DVES_1/POWER', payload: 'ON', qos: 0 });
+            // it never sends CONNECT
+            const silent = connect();
+            silent.on('error', () => {});
+            await delay(200);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive']?.val, true);
+
+            const bothClosed = Promise.all([device, silent].map(s => new Promise(resolve => s.on('close', resolve))));
+            const received = [];
+            server.receivedTopic = packet => received.push(packet.topic);
+            const start = Date.now();
+            await server.destroy();
+            assert.ok(Date.now() - start < 400, `it took ${Date.now() - start} ms`);
+            await bothClosed;
+            await delay(50);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive']?.val, false);
+            assert.strictEqual(adapter.states['sonoff.0.info.connection']?.val, '');
+            assert.deepStrictEqual(received, [], 'the last will is for a device which is gone');
+        });
+    }
+
     it('reports a device without TLS on the MQTTS port only once per hour', async () => {
         const port = await getFreePort();
         const adapter = createAdapter({ port, bind: '127.0.0.1', user: '', password: '', defaultQoS: 0 });

@@ -24,6 +24,8 @@ export default class MQTTServer extends MQTTBase {
     private resendTimer: ioBroker.Interval | null | undefined = null;
     /** MQTTS: the server uses TLS (#529) */
     private readonly secure: boolean;
+    /** All open connections, also the ones without a login: the server is closed only when none is left */
+    private readonly sockets = new Set<Socket>();
 
     /**
      * @param adapter the adapter
@@ -54,6 +56,11 @@ export default class MQTTServer extends MQTTBase {
                 socket.destroy();
             });
         }
+
+        this.server.on('connection', (socket: Socket) => {
+            this.sockets.add(socket);
+            socket.on('close', () => this.sockets.delete(socket));
+        });
 
         // With TLS, "connection" delivers the still encrypted socket, the MQTT stream is the one after the handshake
         this.server.on(this.secure ? 'secureConnection' : 'connection', (stream: Socket) => {
@@ -466,13 +473,23 @@ export default class MQTTServer extends MQTTBase {
         }
 
         if (this.server) {
-            for (const id in this.clients) {
-                await this.setAlive(this.clients[id].iobId, false);
+            // to release all resources. No new connections from now on, but it is closed only after the last one is gone
+            const closed = new Promise<void>(resolve => this.server.close(() => resolve()));
+
+            const clients = Object.values(this.clients);
+            for (const client of clients) {
+                // nothing may be processed anymore, and the end of the connection is not an event of the device
+                client._closing = true;
+                delete this.clients[client.id];
+            }
+            for (const client of clients) {
+                await this.setAlive(client.iobId, false);
             }
             await this.adapter.setStateAsync('info.connection', '', true);
 
-            // to release all resources
-            return new Promise(resolve => this.server.close(() => resolve()));
+            // the devices stay connected on their own, and the instance would be killed after the stop timeout
+            this.sockets.forEach(socket => socket.destroy());
+            await closed;
         }
     }
 
