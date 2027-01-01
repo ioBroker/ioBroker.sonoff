@@ -143,6 +143,8 @@ class MQTTBase {
     // without prototype, as the IDs come from the devices: "constructor" must not be found in an empty list
     clients = Object.create(null);
     clientsUpdate = Promise.resolve();
+    /** Running updates of "alive" and "unreach", the key is the `iobId` of the device */
+    aliveUpdates = new Map();
     tasks = [];
     taskCallbacks = [];
     mappingClients = Object.create(null);
@@ -977,11 +979,27 @@ class MQTTBase {
     async updateConnectionState(clientNames) {
         await this.adapter.setStateAsync('info.connection', clientNames.join(','), true);
     }
-    async updateAlive(client, alive) {
-        const idAlive = `${this.adapter.namespace}.${client.iobId}.alive`;
-        const state = await this.adapter.getForeignStateAsync(idAlive);
+    updateAlive(client, alive) {
+        // One after the other for every device: a device can connect again while the end of its old connection is
+        // written. Else "false" of the old connection could overwrite "true" of the new one
+        const { iobId } = client;
+        const update = (this.aliveUpdates.get(iobId) || Promise.resolve()).then(() => this.writeAlive(iobId, alive));
+        const done = update
+            .catch(() => {
+            // The caller receives the error, but a failed update must not block later updates
+        })
+            .then(() => {
+            if (this.aliveUpdates.get(iobId) === done) {
+                this.aliveUpdates.delete(iobId);
+            }
+        });
+        this.aliveUpdates.set(iobId, done);
+        return update;
+    }
+    async writeAlive(iobId, alive) {
+        const state = await this.adapter.getForeignStateAsync(`${this.adapter.namespace}.${iobId}.alive`);
         if (!state || state.val !== alive) {
-            await this.setAlive(client.iobId, alive);
+            await this.setAlive(iobId, alive);
         }
     }
     /** Writes "alive" and its inverse "unreach" of a device */
@@ -1340,8 +1358,11 @@ class MQTTBase {
             await this.updateAlive(client, lwt !== 'offline');
             return;
         }
-        // update alive state
-        await this.updateAlive(client, true);
+        // The last will of a closed connection with another topic than LWT, e.g. "<device>/connected" of OpenBeken, is
+        // not a sign of life
+        if (!client._closing) {
+            await this.updateAlive(client, true);
+        }
         // All messages wait till the setting is read, else the ones which do not need it would overtake the others
         const readColorsId = `${this.adapter.namespace}.${client.iobId}.modeReadColors`;
         this.cachedReadColors[readColorsId] ||= this.adapter.getForeignStateAsync(readColorsId).then(state => !!state?.val, () => false);

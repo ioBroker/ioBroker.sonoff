@@ -158,7 +158,16 @@ describe('Queue of the received values', function () {
         await send('plug', 'tele/plug/SENSOR', '{"Meter":{"Temperature":12.5}}');
         await send('plug', 'stat/plug/RESULT', '{"Dimmer":50}');
 
-        for (const id of ['INFO', 'INFO.Info2', 'STATE', 'STATE.Wifi', 'STATE.Berry', 'SENSOR', 'SENSOR.Meter', 'RESULT']) {
+        for (const id of [
+            'INFO',
+            'INFO.Info2',
+            'STATE',
+            'STATE.Wifi',
+            'STATE.Berry',
+            'SENSOR',
+            'SENSOR.Meter',
+            'RESULT',
+        ]) {
             assert.equal(adapter.objects[`sonoff.0.plug.${id}`]?.type, 'folder', id);
         }
         assert.equal(adapter.states['sonoff.0.plug.SENSOR.Meter.Temperature']?.val, 12.5);
@@ -182,7 +191,10 @@ describe('Queue of the received values', function () {
         await adapter.setForeignStateAsync('sonoff.0.plug.SENSOR.Meter', 'keep', true);
         await send('plug', 'tele/plug/SENSOR', '{"Meter":{"Temperature":12.5},"Other":{"Temperature":13}}');
         assert.deepEqual(adapter.objects['sonoff.0.plug.SENSOR'], { ...existing, _id: 'sonoff.0.plug.SENSOR' });
-        assert.deepEqual(adapter.objects['sonoff.0.plug.SENSOR.Meter'], { ...scalar, _id: 'sonoff.0.plug.SENSOR.Meter' });
+        assert.deepEqual(adapter.objects['sonoff.0.plug.SENSOR.Meter'], {
+            ...scalar,
+            _id: 'sonoff.0.plug.SENSOR.Meter',
+        });
         assert.equal(adapter.states['sonoff.0.plug.SENSOR.Meter'].val, 'keep');
         assert.equal(adapter.states['sonoff.0.plug.SENSOR.Meter.Temperature'].val, 12.5);
 
@@ -199,17 +211,29 @@ describe('Queue of the received values', function () {
         const adapter = createAdapter({ defaultQoS: 0 });
         const root = 'sonoff.0.retained.device';
         await adapter.setForeignObjectAsync(root, {
-            type: 'channel', common: { name: 'Retained device' }, native: { clientId: 'retained.device' },
+            type: 'channel',
+            common: { name: 'Retained device' },
+            native: { clientId: 'retained.device' },
         });
         const id = `${root}.SENSOR.Meter.Temperature`;
         await adapter.setForeignObjectAsync(id, {
-            type: 'state', common: { name: 'Custom temperature', type: 'number', role: 'value.temperature' }, native: {},
+            type: 'state',
+            common: { name: 'Custom temperature', type: 'number', role: 'value.temperature' },
+            native: {},
         });
         await adapter.setForeignStateAsync(id, 17.5, true);
         const stateObject = JSON.parse(JSON.stringify(adapter.objects[id]));
         const state = { ...adapter.states[id] };
-        await adapter.setForeignObjectAsync('sonoff.0.orphan.STATE.RSSI', { type: 'state', common: { name: 'Orphan' }, native: {} });
-        await adapter.setForeignObjectAsync('sonoff.1.other.STATE.RSSI', { type: 'state', common: { name: 'Foreign' }, native: {} });
+        await adapter.setForeignObjectAsync('sonoff.0.orphan.STATE.RSSI', {
+            type: 'state',
+            common: { name: 'Orphan' },
+            native: {},
+        });
+        await adapter.setForeignObjectAsync('sonoff.1.other.STATE.RSSI', {
+            type: 'state',
+            common: { name: 'Foreign' },
+            native: {},
+        });
         await repairMissingParentFolders(adapter);
         assert.equal(adapter.objects[`${root}.SENSOR`].type, 'folder');
         assert.equal(adapter.objects[`${root}.SENSOR.Meter`].type, 'folder');
@@ -855,6 +879,106 @@ describe('MQTT server (built-in broker)', function () {
         assert.deepStrictEqual(warnings, []);
     });
 
+    for (const secure of [false, true]) {
+        const name = secure ? ' (TLS)' : '';
+        const will = { topic: 'tele/DVES_1/LWT', payload: 'Offline', qos: 0, retain: false };
+
+        /** Server with slow writes of the states, and a function to connect a device and wait for its login */
+        async function createSlowServer() {
+            const port = await getFreePort();
+            const adapter = createAdapter({ port, bind: '127.0.0.1', user: '', password: '', defaultQoS: 0 });
+            const write = adapter.setForeignStateAsync;
+            adapter.setForeignStateAsync = async (...args) => {
+                await delay(Math.random() * 20);
+                return write(...args);
+            };
+            const certificate = secure ? createCertificate() : undefined;
+            const server = new MQTTServer(adapter, certificate);
+            await delay(100);
+            const open = async () => {
+                const stream = certificate
+                    ? tls.connect({ port, host: '127.0.0.1', servername: 'localhost', ca: certificate.cert })
+                    : net.createConnection(port, '127.0.0.1');
+                stream.on('error', () => {});
+                await once(stream, secure ? 'secureConnect' : 'connect');
+                const client = mqttConnection(stream);
+                client.on('error', () => {});
+                return { stream, client };
+            };
+            const login = client =>
+                client.connect({ protocolId: 'MQTT', protocolVersion: 4, clientId: 'DVES_1', keepalive: 60, will });
+            const connect = async () => {
+                const device = await open();
+                login(device.client);
+                await once(device.client, 'connack');
+                return device;
+            };
+            return { adapter, server, open, login, connect };
+        }
+
+        // https://github.com/ioBroker/ioBroker.sonoff/issues/676
+        it(`shows a device which reconnects at once again and again as connected${name}`, async () => {
+            const { adapter, server, connect } = await createSlowServer();
+            const value = id => adapter.states[`sonoff.0.${id}`]?.val;
+            let device;
+            for (let i = 0; i < 15; i++) {
+                // every second time the new connection is there before the old one is closed
+                const old = device;
+                if (i % 2) {
+                    old.stream.destroy();
+                    await delay(i);
+                }
+                device = await connect();
+                device.client.publish({ topic: 'tele/DVES_1/LWT', payload: 'Online', qos: 0 });
+                device.client.publish({ topic: 'stat/DVES_1/POWER', payload: 'OFF', qos: 0 });
+                old?.stream.destroy();
+                await delay(i);
+            }
+            await delay(600);
+            assert.deepStrictEqual(Object.keys(server.clients), ['DVES_1']);
+            assert.strictEqual(value('DVES_1.alive'), true);
+            assert.strictEqual(value('DVES_1.unreach'), false);
+            assert.strictEqual(value('info.clients.DVES_1'), true);
+            assert.strictEqual(value('info.connection'), 'DVES_1');
+            const commands = [];
+            device.client.on('publish', packet => commands.push(`${packet.topic}=${packet.payload}`));
+            await server.onStateChange('sonoff.0.DVES_1.POWER', { val: true, ack: false });
+            await delay(100);
+            assert.deepStrictEqual(commands, ['cmnd/DVES_1/POWER=ON']);
+
+            device.stream.destroy();
+            await delay(300);
+            assert.strictEqual(value('DVES_1.alive'), false);
+            assert.strictEqual(value('DVES_1.unreach'), true);
+            assert.strictEqual(value('info.connection'), '');
+            await server.destroy();
+        });
+
+        it(`accepts no login while the instance stops${name}`, async () => {
+            const { adapter, server, open, login, connect } = await createSlowServer();
+            const device = await connect();
+            device.client.publish({ topic: 'stat/DVES_1/POWER', payload: 'ON', qos: 0 });
+            const waiting = await open();
+            await delay(200);
+            const codes = [];
+            waiting.client.on('connack', packet => codes.push(packet.returnCode));
+
+            // stop it in the middle of the login: the server has received it, but not processed it
+            login(waiting.client);
+            const stopped = server.destroy();
+            await stopped;
+            await delay(200);
+            assert.deepStrictEqual(codes, []);
+            assert.ok(device.stream.destroyed && waiting.stream.destroyed);
+            assert.deepStrictEqual(Object.keys(server.clients), []);
+            assert.strictEqual(server.pendingLogins.size, 0);
+            assert.strictEqual(server.sockets.size, 0);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive'].val, false);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.unreach'].val, true);
+            assert.strictEqual(adapter.states['sonoff.0.info.connection'].val, '');
+        });
+    }
+
     describe('with a password', () => {
         let adapter;
         let port;
@@ -1303,6 +1427,8 @@ describe('MQTT server (built-in broker)', function () {
             assert.ok(server.clients.DVES_RACE, 'new client must stay registered in server.clients');
             assert.strictEqual(adapter.states['sonoff.0.info.clients.DVES_RACE'].val, true);
             assert.strictEqual(adapter.states['sonoff.0.info.connection'].val, 'DVES_RACE');
+            assert.strictEqual(val('DVES_RACE.alive'), true);
+            assert.strictEqual(val('DVES_RACE.unreach'), false);
             assert.strictEqual(adapter.states['sonoff.0.DVES_RACE.LWT']?.val, oldLwtBefore);
 
             const commands = [];
@@ -1322,6 +1448,17 @@ describe('MQTT server (built-in broker)', function () {
             device.client.publish(publish('stat/DVES_GHOST/POWER', 'ON')[1]);
             await delay(100);
             assert.strictEqual(val('DVES_GHOST.POWER'), false);
+        });
+
+        it('does not take the last will of an OpenBeken device for a sign of life', async () => {
+            const [cmd, options] = connect('obk1234', 'secret');
+            const will = { topic: 'obk1234/connected', payload: Buffer.from('offline'), qos: 0, retain: false };
+            const device = await open([cmd, { ...options, will }], publish('obk1234/led_enableAll/get', '1'));
+            assert.strictEqual(val('obk1234.alive'), true);
+            device.client.stream.destroy();
+            await delay(150);
+            assert.strictEqual(val('obk1234.alive'), false);
+            assert.strictEqual(val('obk1234.unreach'), true);
         });
     });
 });

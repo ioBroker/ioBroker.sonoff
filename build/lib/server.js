@@ -595,9 +595,7 @@ class MQTTServer extends mqttBase_1.default {
             // The devices stay connected on their own, and the instance would be killed after the stop timeout. Before the
             // states are written, so that nobody can log in meanwhile
             this.sockets.forEach(socket => socket.destroy());
-            for (const client of clients) {
-                await this.setAlive(client.iobId, false);
-            }
+            await Promise.all(clients.map(client => this.updateAlive(client, false)));
             await this.adapter.setStateAsync('info.connection', '', true);
             await closed;
         }
