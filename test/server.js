@@ -222,6 +222,85 @@ describe('Queue of the received values', function () {
         assert.deepEqual(adapter.objects, previous, 'repair must be idempotent');
     });
 
+    // ioBroker.devices reads the settings of a tile from the parent of a state if there is one, so a new folder above
+    // existing states removes the enabled tiles
+    it('adds only INFO above existing states with "Create object tree"', async () => {
+        const { adapter, send } = setup(true);
+        const { objects } = adapter;
+        const addState = id =>
+            adapter.setForeignObjectAsync(id, { type: 'state', common: { name: id, role: 'text' }, native: {} });
+        const folders = () =>
+            Object.keys(objects)
+                .filter(id => objects[id].type === 'folder')
+                .sort();
+        const root = 'sonoff.0.plug';
+        await adapter.setForeignObjectAsync(root, {
+            type: 'channel',
+            common: { name: 'Plug' },
+            native: { clientId: 'plug' },
+        });
+        await addState(`${root}.INFO.Info1.Version`);
+        await addState(`${root}.STATE.POWER`);
+        await addState(`${root}.STATE.Wifi.AP`);
+        await addState(`${root}.SENSOR.ENERGY.Power`);
+        await repairMissingParentFolders(adapter);
+        assert.deepEqual(folders(), [`${root}.INFO`, `${root}.INFO.Info1`]);
+
+        await send('plug', 'tele/plug/STATE', '{"Uptime":"0T02:23:45","POWER":"ON","Wifi":{"AP":1,"RSSI":58}}');
+        await send('plug', 'tele/plug/SENSOR', '{"ENERGY":{"Power":42},"DS18x20":{"DS1":{"Temperature":12.2}}}');
+        assert.equal(adapter.states[`${root}.STATE.POWER`].val, true);
+        assert.equal(adapter.states[`${root}.STATE.Wifi.RSSI`].val, 58);
+        assert.equal(adapter.states[`${root}.SENSOR.ENERGY.Power`].val, 42);
+        assert.deepEqual(folders(), [
+            `${root}.INFO`,
+            `${root}.INFO.Info1`,
+            `${root}.SENSOR.DS18x20`,
+            `${root}.SENSOR.DS18x20.DS1`,
+        ]);
+    });
+
+    it('creates no folder between two devices with dots in their names', async () => {
+        const { adapter } = setup();
+        for (const clientId of ['house', 'house.kitchen.lamp']) {
+            const id = `sonoff.0.${clientId}`;
+            await adapter.setForeignObjectAsync(id, {
+                type: 'channel',
+                common: { name: clientId },
+                native: { clientId },
+            });
+            await adapter.setForeignObjectAsync(`${id}.INFO.Version`, {
+                type: 'state',
+                common: { name: 'Version' },
+                native: {},
+            });
+        }
+        await repairMissingParentFolders(adapter);
+        assert.equal(adapter.objects['sonoff.0.house.INFO'].type, 'folder');
+        assert.equal(adapter.objects['sonoff.0.house.kitchen.lamp.INFO'].type, 'folder');
+        assert.equal(adapter.objects['sonoff.0.house.kitchen'], undefined);
+    });
+
+    // matter takes the first "value" in the folder STATE for the brightness of a dimmer
+    it('gives the Wi-Fi states the same roles with and without "Create object tree"', async () => {
+        for (const [OBJ_TREE, prefix] of [
+            [false, 'sonoff.0.lamp.Wifi_'],
+            [true, 'sonoff.0.lamp.STATE.Wifi.'],
+        ]) {
+            const { adapter, send } = setup(OBJ_TREE);
+            // created by an older version
+            await adapter.setForeignObjectAsync(`${prefix}Channel`, {
+                type: 'state',
+                common: { name: 'Channel', type: 'number', role: 'level', read: true, write: true },
+                native: {},
+            });
+            await send('lamp', 'tele/lamp/STATE', '{"Channel":[1],"Wifi":{"AP":1,"Channel":6,"LinkCount":3}}');
+            for (const name of ['AP', 'Channel', 'LinkCount']) {
+                const { role, write } = adapter.objects[prefix + name].common;
+                assert.deepEqual({ role, write }, { role: 'info.status', write: false }, prefix + name);
+            }
+        }
+    });
+
     it('recreates nested groups after device objects are forgotten', async () => {
         const { adapter, broker, send } = setup(true);
         await send('plug', 'tele/plug/SENSOR', '{"Meter":{"Temperature":12}}');

@@ -15,6 +15,20 @@ function parentIds(namespace, id) {
     return parts.slice(0, -1).map((_, index) => `${prefix}${parts.slice(0, index + 1).join('.')}`);
 }
 /**
+ * With "Create object tree" a folder above existing states changes how other adapters see these states: ioBroker.devices
+ * reads the settings of a tile from the parent if there is one, so enabled tiles disappear, and matter searches the
+ * whole folder for the brightness of a dimmer. So such a folder is only created together with its first state: for new
+ * devices and after "Delete and recreate all data points". INFO is always created, its states are rarely used there.
+ */
+function isCreatedAlways(adapter, root, parent) {
+    return !adapter.config.OBJ_TREE || `${parent}.`.startsWith(`${root}.INFO.`);
+}
+async function hasStates(adapter, parent, id) {
+    // mostly the state itself exists, this saves the search
+    return (!!(await adapter.getForeignObjectAsync(id)) ||
+        Object.keys(await adapter.getForeignObjectsAsync(`${parent}.*`, 'state')).length > 0);
+}
+/**
  * MQTT telegrams can generate arbitrarily nested state IDs. Create only the missing intermediate
  * folders before storing a state; an existing object (even an incompatible legacy state) is never
  * overwritten or converted. Folders are structural groups, not devices in the device manager.
@@ -22,11 +36,15 @@ function parentIds(namespace, id) {
 async function ensureParentFolders(adapter, root, id, known) {
     for (const parent of parentIds(root, id)) {
         if (!known.has(parent)) {
-            await adapter.setForeignObjectNotExistsAsync(parent, {
-                type: 'folder',
-                common: { name: parent.slice(parent.lastIndexOf('.') + 1) },
-                native: {},
-            });
+            if (isCreatedAlways(adapter, root, parent) || !(await hasStates(adapter, parent, id))) {
+                await adapter.setForeignObjectNotExistsAsync(parent, {
+                    type: 'folder',
+                    // Without a name, else the device lists of vis-2, iot and matter show "STATE" instead of the name
+                    // of the state, which contains the name of the device
+                    common: { name: '' },
+                    native: {},
+                });
+            }
             known.add(parent);
         }
     }
@@ -42,7 +60,8 @@ async function repairMissingParentFolders(adapter) {
     const known = new Set(Object.keys(objects));
     for (const id of Object.keys(objects)) {
         const parents = parentIds(adapter.namespace, id);
-        if (!parents.length) {
+        // Only above states: the level between the devices "house" and "house.kitchen.lamp" is no folder of a device
+        if (!parents.length || objects[id].type !== 'state') {
             continue;
         }
         const root = parents.findLast(parent => {
