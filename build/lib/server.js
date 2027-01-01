@@ -388,9 +388,10 @@ class MQTTServer extends mqttBase_1.default {
             return false;
         }
         const actual = this.clients[client.id];
-        if (actual && client.__secret !== actual.__secret) {
-            !this.config.ignorePings &&
+        if (!actual || client.__secret !== actual.__secret) {
+            if (actual && !this.config.ignorePings) {
                 this.adapter.log.warn(`Old client ${client.id} with secret ${client.__secret} sends ${type}. Ignore! Actual secret is ${actual.__secret}`);
+            }
             return false;
         }
         // -1 if the packet is too short for the ID it needs: the answer would throw and stop the adapter
@@ -494,20 +495,23 @@ class MQTTServer extends mqttBase_1.default {
         }
         // nothing may be processed anymore while the states are written
         client._closing = true;
-        if (this.persistentSessions[client.id]) {
-            this.persistentSessions[client.id].connected = false;
-        }
         if (client._resendonStart) {
             this.adapter.clearTimeout(client._resendonStart);
             client._resendonStart = null;
         }
         try {
-            if (this.clients[client.id] && client.__secret === this.clients[client.id].__secret) {
+            const actual = this.clients[client.id];
+            if (actual && client.__secret === actual.__secret) {
+                if (this.persistentSessions[client.id]) {
+                    this.persistentSessions[client.id].connected = false;
+                }
+                // Remove synchronously before awaiting DB writes so a reconnect during the await
+                // cannot have its new entry deleted by this closing socket (#676).
+                delete this.clients[client.id];
                 this.adapter.log.info(`Client [${client.id}] connection closed: ${reason}`);
                 await this.updateAlive(client, false);
-                delete this.clients[client.id];
                 await this.updateClients();
-                if (client._will) {
+                if (client._will && !this.clients[client.id]) {
                     await this.receivedTopic(client._will, client);
                 }
             }
