@@ -112,10 +112,13 @@ function createAdapter(config) {
         delForeignStateAsync: async id => {
             delete states[id];
         },
-        getForeignObjectsAsync: async pattern => {
+        // like js-controller: without a type only the states are returned
+        getForeignObjectsAsync: async (pattern, type = 'state') => {
             const regExp = toRegExp(pattern);
             const result = {};
-            Object.keys(objects).forEach(id => regExp.test(id) && (result[id] = objects[id]));
+            Object.keys(objects).forEach(
+                id => regExp.test(id) && objects[id].type === type && (result[id] = objects[id]),
+            );
             return result;
         },
         setObjectAsync: (id, obj) => adapter.setForeignObjectAsync(toId(id), obj),

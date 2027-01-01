@@ -1116,6 +1116,12 @@ class MQTTBase {
                 if (datapoints_1.default[typeKey].storeMap) {
                     client._map[replaceAttr] = topic.replace(/^\w+\//, 'cmnd/').replace(/\/\w+$/, `/${replaceAttr}`);
                 }
+                // With "Create object tree" the group is in the prefix, so the definition of "Channel" (a writable
+                // level) was used instead of "Wifi_Channel"
+                if (attr === 'Channel' && prefix.endsWith('.Wifi')) {
+                    Object.assign(obj.data.common, datapoints_1.default.Wifi_Channel);
+                    obj.legacyRoles = datapoints_1.legacyRoles.Wifi_Channel;
+                }
                 // handle dynamic pressure unit override
                 if (attr === 'Pressure' && pressureUnit && typeof pressureUnit === 'string') {
                     obj.data.common.unit = pressureUnit;
@@ -1276,7 +1282,9 @@ class MQTTBase {
                         attributes.type = 'string';
                         val = (val || '').toString();
                     }
-                    const autoRole = datapoints_1.autoRoles[path.length ? `${path.join('_')}_${attr}` : attr];
+                    // with "Create object tree" the group is in the prefix
+                    const group = path.length ? path : prefix.endsWith('.Wifi') ? ['Wifi'] : [];
+                    const autoRole = datapoints_1.autoRoles[[...group, attr].join('_')];
                     if (autoRole) {
                         attributes.role = autoRole.role;
                         if (autoRole.unit) {
