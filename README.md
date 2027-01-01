@@ -291,6 +291,8 @@ For other cases, compare the options:
 * (@Schimi1983) With `Create object tree`, `Wifi.Channel`, `Wifi.LinkCount` and `Wifi.AP` get the role `info.status` as without it, and `Wifi.Channel` is read-only. So other adapters do not take them for the brightness of a dimmer
 * (@Schimi1983) README: added the first steps, a table of the settings, a table of the topics and solutions for common problems, corrected the default values of `modeLedExor` and `modeReadColors`
 * (@Schimi1983) Configuration page: port and IP of the built-in server have their own heading, added help texts, a warning before "Create object tree" is changed and a check of "Additional topics", corrected the translations
+* (@GermanBluefox) Updated packages (`@iobroker/adapter-core` 4.0)
+* (@GermanBluefox) Adapter requires node.js >= 22.22.2 now
 
 ### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets
