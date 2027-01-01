@@ -16,22 +16,23 @@
                     "lg": 12,
                     "xl": 12
                 },
-                "_headerExternal": {
+                "useExternalBroker": {
                     "newLine": true,
-                    "type": "header",
-                    "text": "External MQTT broker",
-                    "size": 3,
+                    "type": "checkbox",
+                    "label": "Use external MQTT broker",
+                    "help": "Disables the built-in MQTT server and connects as client to an external broker",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
                     "lg": 12,
                     "xl": 12
                 },
-                "useExternalBroker": {
+                "_headerExternal": {
                     "newLine": true,
-                    "type": "checkbox",
-                    "label": "Use external MQTT broker",
-                    "help": "Disables the built-in MQTT server and connects as client to an external broker",
+                    "type": "header",
+                    "text": "External MQTT broker",
+                    "size": 3,
+                    "hidden": "!data.useExternalBroker",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -70,7 +71,7 @@
                     "newLine": true,
                     "type": "text",
                     "label": "Client ID",
-                    "help": "Empty: iobroker_sonoff_<instance>",
+                    "help": "Empty: iobroker_sonoff_sonoff.<instance>",
                     "hidden": "!data.useExternalBroker",
                     "xs": 12,
                     "sm": 12,
@@ -95,7 +96,7 @@
                 "externalBrokerCleanSession": {
                     "type": "checkbox",
                     "label": "Clean session",
-                    "help": "Deactivate it, so the broker stores the messages while the adapter is not running",
+                    "help": "Deactivate it, so the broker stores messages while the adapter is not running. Only works if the device sends with QoS 1 or 2 (Tasmota: 0) and Default QoS is 1 or 2",
                     "default": true,
                     "hidden": "!data.useExternalBroker",
                     "xs": 12,
@@ -206,10 +207,23 @@
                     "lg": 4,
                     "xl": 4
                 },
+                "_headerServer": {
+                    "newLine": true,
+                    "type": "header",
+                    "text": "Built-in MQTT server",
+                    "size": 3,
+                    "hidden": "!!data.useExternalBroker",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
                 "bind": {
                     "newLine": true,
                     "type": "ip",
                     "label": "IP",
+                    "help": "Address of the ioBroker host on which the server listens, not the address of a device. 0.0.0.0: all IPv4 addresses",
                     "listenOnAllPorts": true,
                     "hidden": "!!data.useExternalBroker",
                     "xs": 12,
@@ -220,6 +234,7 @@
                 },
                 "port": {
                     "label": "Port",
+                    "help": "Default: 1883. If the port is already used, e.g. by the MQTT adapter as a server, choose another one, e.g. 1884, and enter the same port in the devices",
                     "type": "number",
                     "min": 1,
                     "max": 65535,
@@ -232,10 +247,11 @@
                 },
                 "timeout": {
                     "label": "Client timeout",
-                    "help": "in seconds",
+                    "help": "A connection without any data for this time is closed. Must be longer than the keepalive of the devices (Tasmota: 30 seconds, OpenBeken: 100 seconds)",
                     "type": "number",
                     "min": 1,
                     "max": 99999,
+                    "unit": "sec",
                     "hidden": "!!data.useExternalBroker",
                     "xs": 12,
                     "sm": 12,
@@ -295,7 +311,7 @@
                     "newLine": true,
                     "type": "header",
                     "text": "Authentication settings",
-                    "size": 3,
+                    "size": 4,
                     "hidden": "!!data.useExternalBroker",
                     "xs": 12,
                     "sm": 12,
@@ -369,10 +385,21 @@
                     "lg": 12,
                     "xl": 12
                 },
+                "_autoCreationInfo": {
+                    "newLine": true,
+                    "type": "staticText",
+                    "text": "States for known values, e.g. POWER or Temperature, are always created. The \"For ...\" options also create states for all other values of these messages.",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
                 "TELE_SENSOR": {
                     "newLine": true,
                     "type": "checkbox",
                     "label": "For tele/SENSOR",
+                    "help": "Other values of sensors and energy meters",
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -382,6 +409,7 @@
                 "TELE_STATE": {
                     "type": "checkbox",
                     "label": "For tele/STATE",
+                    "help": "Other status values of the device, e.g. Heap, LoadAvg or Wifi_Signal",
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -391,6 +419,7 @@
                 "TELE_MARGINS": {
                     "type": "checkbox",
                     "label": "For tele/MARGINS",
+                    "help": "Messages about limits of the power monitoring, e.g. VoltageLow or VoltageHigh",
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -400,6 +429,7 @@
                 "TELE_SWITCH": {
                     "type": "checkbox",
                     "label": "For tele/SWITCH",
+                    "help": "Other values of remote controls, e.g. DeviceId or Signal",
                     "default": true,
                     "xs": 12,
                     "sm": 12,
@@ -410,6 +440,7 @@
                 "STAT_RESULT": {
                     "type": "checkbox",
                     "label": "For stat/RESULT",
+                    "help": "Values from the answers to commands, e.g. TelePeriod, and of received IR or RF codes. These states are writable",
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -419,7 +450,12 @@
                 "OBJ_TREE": {
                     "type": "checkbox",
                     "label": "Create object tree",
-                    "help": "WARNING! Check README.md!",
+                    "help": "Sorts the values into channels, e.g. SENSOR.AM2301.Temperature instead of AM2301_Temperature. Choose this before you connect the first device",
+                    "confirm": {
+                        "type": "warning",
+                        "condition": "!!data.OBJ_TREE !== !!originalData.OBJ_TREE",
+                        "text": "Most states get another ID with this change, e.g. SENSOR.AM2301.Temperature instead of AM2301_Temperature or the other way round. The adapter creates new states. The old states stay, but most of them get no new values. You must change history, scripts and visualizations to the new states yourself. Do you want to continue?"
+                    },
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -431,6 +467,9 @@
                     "type": "text",
                     "label": "Additional topics",
                     "help": "Last part of the topic of unknown values, separated by commas. * as wildcard, e.g. PIR*, Motion",
+                    "validator": "!(data.customTopics || '').includes('/')",
+                    "validatorErrorText": "Enter only the last part of the topic without \"/\", e.g. PIR1 instead of stat/lamp/PIR1",
+                    "validatorNoSaveOnError": false,
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -451,7 +490,9 @@
                 "ignorePings": {
                     "newLine": true,
                     "type": "checkbox",
-                    "label": "Ignore warnings with pingreq",
+                    "label": "Ignore warnings about old connections",
+                    "help": "Hides all warnings \"Old client ...\": a device has a new connection, but still sends on the old one. If they come often, two devices may use the same MQTT client name",
+                    "hidden": "!!data.useExternalBroker",
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -504,11 +545,24 @@
                     "xl": 4
                 },
                 "defaultQoS": {
-                    "type": "number",
+                    "type": "select",
                     "label": "Default QoS",
-                    "help": "Default Quality of Service level (0, 1, or 2)",
-                    "min": 0,
-                    "max": 2,
+                    "help": "Use 0 with the built-in server. 1 and 2 are only for an external broker",
+                    "options": [
+                        {
+                            "label": "0 - At most once (recommended)",
+                            "value": 0
+                        },
+                        {
+                            "label": "1 - At least once",
+                            "value": 1
+                        },
+                        {
+                            "label": "2 - Exactly once",
+                            "value": 2
+                        }
+                    ],
+                    "default": 0,
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -518,9 +572,10 @@
                 "retransmitInterval": {
                     "type": "number",
                     "label": "Retransmit interval",
-                    "help": "Interval in milliseconds for message retransmission",
+                    "help": "No effect on commands at the moment: the built-in server sends every command only once",
                     "min": 100,
                     "max": 99999,
+                    "unit": "ms",
                     "hidden": "!!data.useExternalBroker",
                     "xs": 12,
                     "sm": 12,
@@ -531,7 +586,7 @@
                 "retransmitCount": {
                     "type": "number",
                     "label": "Retransmit count",
-                    "help": "Maximum number of retransmission attempts",
+                    "help": "No effect on commands at the moment: the built-in server sends every command only once",
                     "min": 1,
                     "max": 100,
                     "hidden": "!!data.useExternalBroker",
@@ -550,7 +605,11 @@
             "items": {
                 "_dm": {
                     "type": "deviceManager",
+                    "xs": 12,
                     "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12,
                     "smallCards": true,
                     "style": {
                         "width": "100%",
