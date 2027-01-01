@@ -161,21 +161,21 @@
       "it": "Sonoff",
       "es": "Sonoff",
       "pl": "Sonoff",
-      "zh-cn": "索诺夫",
-      "uk": "Сонофф"
+      "zh-cn": "Sonoff",
+      "uk": "Sonoff"
     },
     "desc": {
-      "en": "This adapter allows to connect sonoff components via MQTT",
-      "de": "Dieser Adapter ermöglicht den Anschluss von Sonoff-Komponenten über MQTT",
-      "ru": "Этот адаптер позволяет подключать компоненты Sonoff через MQTT",
-      "pt": "Este adaptador permite conectar os componentes do sonoff via MQTT",
-      "nl": "Met deze adapter kunnen sonoff-componenten via MQTT worden aangesloten",
-      "fr": "Cet adaptateur permet de connecter des composants sonoff via MQTT",
-      "it": "Questo adattatore consente di collegare i componenti Sonoff via MQTT",
-      "es": "Este adaptador permite conectar componentes de sonof a través de MQTT",
-      "pl": "Ten adapter umożliwia łączenie komponentów sonoff za pośrednictwem MQTT",
-      "zh-cn": "该适配器允许通过MQTT连接Sonoff组件",
-      "uk": "Цей адаптер дозволяє підключати компоненти sonoff через MQTT"
+      "en": "Connects devices with Tasmota or OpenBeken firmware (Sonoff and other brands) via MQTT. The original eWeLink firmware is not supported",
+      "de": "Bindet Geräte mit Tasmota- oder OpenBeken-Firmware (Sonoff und andere Marken) über MQTT ein. Die originale eWeLink-Firmware wird nicht unterstützt",
+      "ru": "Подключает устройства с прошивкой Tasmota или OpenBeken (Sonoff и другие марки) через MQTT. Оригинальная прошивка eWeLink не поддерживается",
+      "pt": "Conecta dispositivos com firmware Tasmota ou OpenBeken (Sonoff e outras marcas) via MQTT. O firmware original eWeLink não é compatível",
+      "nl": "Verbindt apparaten met Tasmota- of OpenBeken-firmware (Sonoff en andere merken) via MQTT. De originele eWeLink-firmware wordt niet ondersteund",
+      "fr": "Connecte des appareils avec le firmware Tasmota ou OpenBeken (Sonoff et autres marques) via MQTT. Le firmware eWeLink d'origine n'est pas pris en charge",
+      "it": "Collega dispositivi con firmware Tasmota o OpenBeken (Sonoff e altre marche) via MQTT. Il firmware originale eWeLink non è supportato",
+      "es": "Conecta dispositivos con firmware Tasmota u OpenBeken (Sonoff y otras marcas) a través de MQTT. El firmware original eWeLink no es compatible",
+      "pl": "Podłącza urządzenia z oprogramowaniem Tasmota lub OpenBeken (Sonoff i inne marki) przez MQTT. Oryginalne oprogramowanie eWeLink nie jest obsługiwane",
+      "zh-cn": "通过 MQTT 连接使用 Tasmota 或 OpenBeken 固件的设备（Sonoff 及其他品牌）。不支持 eWeLink 原厂固件",
+      "uk": "Підключає пристрої з прошивкою Tasmota або OpenBeken (Sonoff та інші марки) через MQTT. Оригінальна прошивка eWeLink не підтримується"
     },
     "authors": [
       "bluefox <dogafox@gmail.com>"
