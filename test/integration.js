@@ -809,6 +809,11 @@ tests.integration(path.join(__dirname, '..'), {
                     native: { retained: true },
                 });
                 await harness.states.setStateAsync(stateId, { val: fixtureValue, ack: true });
+                await harness.objects.setObjectAsync(`${device}.INFO.Info1.Version`, {
+                    type: 'state',
+                    common: { name: 'Version', type: 'string', role: 'info.firmware', read: true, write: false },
+                    native: {},
+                });
                 await harness.changeAdapterConfig('sonoff', {
                     native: { user: 'user', password: 'pass1', checkFirmware: false, OBJ_TREE: true, TELE_SENSOR: true },
                 });
@@ -831,8 +836,10 @@ tests.integration(path.join(__dirname, '..'), {
                     throw new Error(`Missing object: ${id}`);
                 };
                 assert.equal((await waitForObject('sonoff.0.info.clients')).type, 'folder');
-                assert.equal((await waitForObject(`${device}.SENSOR`)).type, 'folder');
-                assert.equal((await waitForObject(`${device}.SENSOR.Meter`)).type, 'folder');
+                assert.equal((await waitForObject(`${device}.INFO`)).type, 'folder');
+                assert.equal((await waitForObject(`${device}.INFO.Info1`)).type, 'folder');
+                // A folder above existing states would remove enabled tiles in ioBroker.devices
+                assert.equal(await harness.objects.getObjectAsync(`${device}.SENSOR`), null);
                 const original = await harness.objects.getObjectAsync(stateId);
                 assert.equal(original.common.name, 'Custom temperature');
                 assert.equal(original.native.retained, true);
