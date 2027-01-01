@@ -1,97 +1,139 @@
 ![Logo](admin/sonoff.png)
 # ioBroker Sonoff
 
-![Number of Installations](http://iobroker.live/badges/sonoff-installed.svg)
-![Number of Installations](http://iobroker.live/badges/sonoff-stable.svg)
-[![NPM version](http://img.shields.io/npm/v/iobroker.sonoff.svg)](https://www.npmjs.com/package/iobroker.sonoff)
+![Number of Installations](https://iobroker.live/badges/sonoff-installed.svg)
+![Number of Installations](https://iobroker.live/badges/sonoff-stable.svg)
+[![NPM version](https://img.shields.io/npm/v/iobroker.sonoff.svg)](https://www.npmjs.com/package/iobroker.sonoff)
 
 ![Test and Release](https://github.com/ioBroker/ioBroker.sonoff/workflows/Test%20and%20Release/badge.svg)
 [![Translation status](https://weblate.iobroker.net/widgets/adapters/-/sonoff/svg-badge.svg)](https://weblate.iobroker.net/engage/adapters/?utm_source=widget)
 [![Downloads](https://img.shields.io/npm/dm/iobroker.sonoff.svg)](https://www.npmjs.com/package/iobroker.sonoff)
 
+This adapter connects devices with [Tasmota](https://tasmota.github.io/docs/) or [OpenBeken](https://github.com/openshwprojects/OpenBK7231T_App) firmware to ioBroker via MQTT. It works for [Sonoff](https://sonoff.tech) devices and for devices of other brands. Tasmota or OpenBeken firmware is required, the original eWeLink firmware does not work. Devices with custom firmware can send single known values, see [Topics](#topics).
+
+The adapter has a built-in MQTT server, so no other MQTT broker is needed. If you already have one, you can use the [bridge mode](#bridge-mode).
+
 **This adapter uses Sentry libraries to automatically report exceptions and code errors to the developers.** For more details and for information how to disable the error reporting see [Sentry-Plugin Documentation](https://github.com/ioBroker/plugin-sentry#plugin-sentry)! Sentry reporting is used starting with js-controller 3.0.
 
-## Comparison of ioBroker adapters using MQTT protocol
-If you only have Tasmotas speaking MQTT protocol go for `ioBroker.sonoff`.
-For other scenarios, consider the different options:
+## Getting started
+### 1. Set up the instance
+1. Create an instance of the adapter in admin and open its settings.
+2. Check the **Port** (default `1883`). Choose another one if the port is already used on this host, e.g. by the adapter `ioBroker.mqtt`.
+3. Enter a **User** and a **Password**. The devices must use the same ones.
+4. Save the settings and start the instance.
 
-| Feature                                       | ioBroker.sonoff        | [ioBroker.mqtt](https://github.com/ioBroker/ioBroker.mqtt/) (in broker mode)   | [ioBroker.mqtt](https://github.com/ioBroker/ioBroker.mqtt/) (in client mode) | [ioBroker.mqtt-client](https://github.com/Pmant/ioBroker.mqtt-client/) |
-|-----------------------------------------------|------------------------|--------------------------------------------------------------------------------|------------------------------------------------------------------------------|------------------------------------------------------------------------|
-| Has a built-in MQTT broker                    | yes                    | yes                                                                            | no                                                                           | no                                                                     |
-| Relays messages to other MQTT subscribers     | NO!!!                  | yes                                                                            | not applicable                                                               | not applicable                                                         |
-| External MQTT broker                          | optional (bridge mode) | unsupported                                                                    | required                                                                     | required                                                               |
-| Tasmota MQTT messages to ioBroker Objects     | smart processing       | 1:1 processing of all messages                                                 | 1:1 processing of subscribed messages                                        | 1:1 processing of subscribed messages                                  |
-| non-Tasmota MQTT messages to ioBroker Objects | no processing          | 1:1 processing of all messages                                                 | 1:1 processing of subscribed messages                                        | 1:1 processing of subscribed messages                                  |
-| publish ioBroker values as MQTT messages      | none                   | configured subtrees                                                            | configured subtrees                                                          | individually configured values                                         |
+### 2. Connect the devices
+**Automatically:** open the tab **Device manager** in the settings of the running instance and click **Search for devices**. Select the found Tasmota devices and confirm. The adapter enables MQTT on them and writes the server, port, user and password. The topics of the devices stay unchanged. See [Device manager](#device-manager) for details.
 
-## Usage
+**OpenBeken by hand:** open **Config → Configure MQTT** on the web page of the device and enter **Host**, **Port**, **User** and **Password** of the instance. **Client Topic** must be unique, it is the name of the device in ioBroker. To get the relays and the power metering too, switch on the flag **[MQTT] Enable Tasmota TELE etc publishes (for ioBroker etc)** in **Config → Configure General/Flags**.
 
-This adapter communicates with Sonoff devices with Tasmota firmware or ESP devices via MQTT.
+**Tasmota by hand:** open the web page of the device.
 
-The following topics are expected:
-- `tele/DeviceNAME/STATE`
-- `tele/DeviceNAME/SENSOR`
-- `tele/DeviceNAME/INFOx`
-- `tele/DeviceNAME/ENERGY`
-- `tele/DeviceNAME/SWITCH` (remote controls, see [Auto-creation of objects](#auto-creation-of-objects))
-- `cmnd/DeviceNAME/POWERx`
-- `stat/DeviceNAME/POWERx`
-- `/DeviceNAME/BM280/Temperature`
-- `/DeviceNAME/BM280/Humidity`
-- `/DeviceNAME/BM280/Temperatur`
-- `/DeviceNAME/BM280/Feuchtigkeit`
-- `/DeviceNAME/BM280/Vcc`
-- `/DeviceNAME/BM280/VCC`
-- `/DeviceNAME/BM280/Laufzeit`
-- `/DeviceNAME/BM280/RSSI`
-- `/DeviceNAME/BM280/POWER`
-- `/DeviceNAME/BM280/POWER1`
-- `/DeviceNAME/BM280/POWER2`
-- `/DeviceNAME/BM280/POWER3`
-- `/DeviceNAME/BM280/POWER4`
-- `/DeviceNAME/BM280/Switch1`
-- `/DeviceNAME/BM280/Switch2`
-- `/DeviceNAME/BM280/Total`
-- `/DeviceNAME/BM280/Today`
-- `/DeviceNAME/BM280/heute`
-- `/DeviceNAME/BM280/Yesterday`
-- `/DeviceNAME/BM280/gestern`
-- `/DeviceNAME/BM280/Faktor`
-- `/DeviceNAME/BM280/Factor`
-- `/DeviceNAME/BM280/Power`
-- `/DeviceNAME/BM280/Leistung`
-- `/DeviceNAME/BM280/Voltage`
-- `/DeviceNAME/BM280/Spannung`
-- `/DeviceNAME/BM280/Current`
-- `/DeviceNAME/BM280/Strom`
-- `/DeviceNAME/BM280/Punkt`
-- `/DeviceNAME/BM280/Counter1`
-- `/DeviceNAME/BM280/Counter2`
-- `/DeviceNAME/BM280/Counter3`
-- `/DeviceNAME/BM280/Counter4`
-- `/DeviceNAME/BM280/Pressure`
-- `/DeviceNAME/BM280/SeaPressure`
-- `/DeviceNAME/BM280/Druck`
-- `/DeviceNAME/BM280/Approx. Altitude`
-- `/DeviceNAME/BM280/Module`
-- `/DeviceNAME/BM280/Version`
-- `/DeviceNAME/BM280/Hostname`
-- `/DeviceNAME/BM280/IPAddress`
-- `/DeviceNAME/BM280/IPaddress`
-- `/DeviceNAME/BM280/RestartReason`
-- `/DeviceNAME/BM280/CarbonDioxide`
-- `/DeviceNAME/DHT11/Illuminance`
-- `/DeviceNAME/SonoffSC/Light`
-- `/DeviceNAME/SonoffSC/Noise`
-- `/DeviceNAME/SonoffSC/AirQuality`
-- `/DeviceNAME/SDS0X1/PM2.5`
-- `/DeviceNAME/SDS0X1/PM10`
-- `/DeviceNAME/SDS0X1/UvLevel`
-- `/DeviceNAME/SDS0X1/Latitude`
-- `/DeviceNAME/SDS0X1/Longitude`
-- `/DeviceNAME/SR04/Distance`
+1. Check that **MQTT enable** is on in **Configuration → Other** (older versions: **Configure Other**).
+2. Fill in **Configuration → MQTT** (older versions: **Configure MQTT**):
 
-**Note**: The list could be easily extended. Please send `Pull Requests` or *debug data* for unknown states to the developer (via issue). Own topics (e.g. of rules or scripts on the device) can be added in the settings, see `Additional topics` below.
+| Field | Value |
+|---|---|
+| Host | IP address of the ioBroker host, e.g. `192.168.1.10` |
+| Port | Port of the instance, e.g. `1883` |
+| Client | Keep the default. It must be unique for every device and not identical to the topic |
+| User | User of the instance |
+| Password | Password of the instance |
+| Topic | Unique name of the device, preferably one word, e.g. `kitchen_lamp` |
+| Full Topic | `%prefix%/%topic%/` (default) |
+
+The same as one command for the console of the device (**Tools → Console**, older versions: **Consoles → Console** or **Console**):
+
+```
+Backlog SetOption3 1; MqttHost 192.168.1.10; MqttPort 1883; MqttUser myuser; MqttPassword mypassword; Topic kitchen_lamp; FullTopic %prefix%/%topic%/
+```
+
+`;` separates the commands, so the values must not contain it. More about the fields: [MQTT in the Tasmota documentation](https://tasmota.github.io/docs/MQTT/).
+
+**Full Topic:** the built-in server supports only `%prefix%/%topic%/` completely. With other structures values are missing and commands can go to the wrong topic. If you need another structure, use the [bridge mode](#full-topic-structures).
+
+### 3. Check the connection
+The device appears in the objects under its MQTT client name, e.g. `sonoff.0.DVES_123456`, and `alive` is `true`. Write the state `POWER` (`POWER1`, `POWER2`, ... on devices with several relays) to switch it. The other states are created as soon as the device sends their values. Tasmota sends them every 5 minutes by default (`TelePeriod`).
+
+## Settings
+The settings for an external broker are described in [Bridge mode](#bridge-mode).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| IP | all IPv4 addresses | Address of the ioBroker host on which the built-in server listens |
+| Port | `1883` | Port of the built-in server. Enter the same port in the devices |
+| Client timeout | `300` | The built-in server closes a connection after this number of seconds without any data. Do not set it below 150, as a device without new values sends a sign of life only about every 30 seconds (Tasmota) or 100 seconds (OpenBeken) |
+| Secure (MQTTS) | off | Encrypted connections, see [Encrypted connections (MQTTS)](#encrypted-connections-mqtts) |
+| Credentials | Enter manually | Enter user and password here or select a [credential from the central storage](#configuration) |
+| User, Password | empty | Login which the devices must use. Leave both empty to connect the devices without login |
+| For tele/SENSOR, For tele/STATE, For tele/SWITCH | on | Create states for unknown values of these telegrams, see [Topics](#topics) |
+| For tele/MARGINS, For stat/RESULT | off | The same for these telegrams. `stat/RESULT` contains the answers to commands, its new states are writable |
+| Create object tree | off | See the warning in [Create object tree](#create-object-tree) before you change it |
+| Additional topics | empty | Names of own topics which are stored too, see [Additional topics](#additional-topics) |
+| Ignore warnings about old connections | off | Hides all warnings which start with `Old client ...`, see [Old client ... sends pingreq](#old-client--sends-pingreq) |
+| Ignore 'not connected' warnings | off | Hides the message `Client "..." not connected`, which is logged if a command is written for a device that is not connected |
+| Check for firmware updates | on | Reads the latest Tasmota release once a day, see [Device manager](#device-manager) |
+| Default QoS | `0` | Keep `0` with the built-in server. `1` and `2` are only for an external broker |
+| Store clients time, Retransmit interval, Retransmit count | `1440`, `2000`, `10` | Have no effect on commands at the moment, keep the default values |
+
+## Topics
+The adapter knows about 380 values, e.g. `POWER1`, `Dimmer`, `Temperature` or `Voltage` ([list in the source code](https://github.com/ioBroker/ioBroker.sonoff/blob/master/src/lib/datapoints.ts)). Their states are always created with type, unit and role. The options in the last column decide whether states are created for all other values of a telegram. In bridge mode the topics must also be covered by **Topics to subscribe**.
+
+| Topic | Content | Unknown values are created with |
+|---|---|---|
+| `tele/<topic>/STATE` | Relays, dimmer, color, Wi-Fi | **For tele/STATE** (on by default) |
+| `tele/<topic>/SENSOR` | Sensors, power metering, counters | **For tele/SENSOR** (on by default) |
+| `tele/<topic>/SWITCH` | Remote controls, see [Auto-creation of objects](#auto-creation-of-objects) | **For tele/SWITCH** (on by default) |
+| `tele/<topic>/MARGINS` | Limits of the power monitoring | **For tele/MARGINS** (off by default) |
+| `stat/<topic>/RESULT`, `tele/<topic>/RESULT` | Answers to commands, received IR and RF codes | **For stat/RESULT** (off by default) |
+| `tele/<topic>/INFO1` to `INFO3`, `stat/<topic>/STATUS2`, `stat/<topic>/STATUS5` | Firmware and network, stored under `INFO` | not possible |
+| `stat/<topic>/STATUS10`, `tele/<topic>/ENERGY`, `tele/<topic>/WAKEUP` | Sensors on request, power metering of old firmware, wake-up light | not possible |
+| `tele/<topic>/LWT` | `Online` or `Offline`, see [Availability](#availability) | |
+| Any other topic, e.g. `stat/<topic>/POWER1`, `<device>/led_dimmer/get` (OpenBeken) or `<device>/BME280/Temperature` (custom firmware) | One plain value. The last part of the topic must be a known name (before `/get` for `led_...`) and is the name of the state | **Additional topics** |
+
+**Note**: The list of known values can be easily extended. Please send `Pull Requests` or *debug data* for unknown values to the developer (via issue).
+
+## Problems and solutions
+### The port is already in use
+The log of ioBroker shows `Can not start Server Error: listen EADDRINUSE: address already in use ...`.
+
+Another program uses the port, often `ioBroker.mqtt` as server with the same default port. With js-controller 8 the message can also name the instance. Choose another port in the settings and in the devices, e.g. `1884`. If the devices should stay connected to the other broker, use the [bridge mode](#bridge-mode).
+
+### The device does not connect (rc -2, rc -4, rc 4, rc 5)
+The console of the device shows `Connect failed to ..., rc ...`.
+
+* `rc -2`: no network connection to the server. Check the address and the port in the device, the firewall and whether the instance is running. If ioBroker runs in Docker, check that the port is reachable from the network.
+* `rc -4`: the server did not answer in time. Up to version 5.5.3 of the adapter this can also be a wrong user or password, see the next point.
+* `rc 4` or `rc 5`: the server refused the user or the password, see the next point.
+* All codes: [Return codes in the Tasmota documentation](https://tasmota.github.io/docs/MQTT/#return-codes-rc).
+
+### Invalid password or username
+The log of ioBroker shows `Client [DVES_123456] has invalid password or username`.
+
+The user or the password in the device is not the same as in the settings of the instance. As long as the login fails, the warning is repeated only once per hour, the attempts in between are logged as debug.
+
+### alive stays false
+* Built-in server: the device is not connected to this instance. Check the points above and whether MQTT is enabled in the device.
+* If you change the client name of a device, the built-in server creates a new device. The old one stays `false` and can be deleted.
+* Bridge mode: no message of the device has arrived since the start of the instance, or the broker has reported the device as `Offline`. Check **Topics to subscribe** and see [Availability](#availability).
+
+### Old client ... sends pingreq
+The log of ioBroker shows `Old client DVES_123456 with secret ... sends pingreq. Ignore! Actual secret is ...`.
+
+There is a newer connection with the same client name, so the older one is ignored. After a single reconnection this is harmless. If the warning comes again and again, two devices probably use the same client name. Give every device its own name (**Client** in the MQTT settings of the device).
+
+### Values are missing
+* Wait for the next telegram. Tasmota sends `STATE` and `SENSOR` every 5 minutes by default.
+* The color states of a new LED device stay empty: restart the instance once, see [Flags for LED controllers](#flags-for-led-controllers).
+* Check the options in [Topics](#topics). `STATE` and `SENSOR` are on by default.
+* Check the **Full Topic** of the device, see [Connect the devices](#2-connect-the-devices).
+* Set the log level of the instance to `debug`. Topics which are not processed are logged as `Client [...] ignores the unknown topic ...`. You can add them in [Additional topics](#additional-topics), except the telegrams of Tasmota like `STATE` or `STATUS8`.
+* Rarely used states, e.g. `Heap` or `Backlog`, are shown in admin only in expert mode.
+
+### TLS connection failed
+The log of ioBroker shows `TLS connection from ... failed: ...`.
+
+The device does not use TLS or does not accept the certificate. Check the port, `SetOption103` and `SetOption132` in the device, see [Encrypted connections (MQTTS)](#encrypted-connections-mqtts).
 
 ## Sending any command (`Backlog`)
 Every device has the state `Backlog`. Its text is sent to `cmnd/<topic>/Backlog`, so it can be any Tasmota command, also commands without an own state, e.g. `POWER1 TOGGLE` or `POWER1 BLINK`. Several commands are separated by `;`: `POWER1 ON; Delay 100; POWER1 OFF`. The device card of the device manager shows it as a text field.
@@ -114,7 +156,7 @@ For the connection to an external broker see [Encrypted connections](#encrypted-
 
 ## Bridge mode
 
-By default the adapter runs a built-in TCP broker that Tasmota devices connect to directly. If you already run a dedicated MQTT broker (e.g. Mosquitto) you can use bridge mode instead — the adapter connects to your existing broker as a client.
+By default the adapter runs a built-in TCP broker that Tasmota devices connect to directly. If you already run a dedicated MQTT broker (e.g. Mosquitto) you can use bridge mode instead: the adapter connects to your existing broker as a client.
 
 ### Configuration
 
@@ -124,11 +166,11 @@ In the adapter settings, activate **Use external MQTT broker** and set **Externa
 
 **Topics to subscribe** defines which topics the adapter listens to, by default `tele/#, stat/#, +/tele/+, +/stat/+`. Extend this list if your devices use other topics, e.g. OpenBeken devices, which publish to `<devicename>/...`, or a global prefix in the full topic (`myPrefix/tele/#`).
 
-Optionally you can set the **Client ID** used at the broker (default `iobroker_sonoff_<instance>`), the **Keepalive** interval and **Clean session**. Deactivate the clean session if the broker should store the messages of the devices while the adapter is not running.
+Optionally you can set the **Client ID** used at the broker (default `iobroker_sonoff_sonoff.<instance>`, e.g. `iobroker_sonoff_sonoff.0`), the **Keepalive** interval and **Clean session**. Deactivate the clean session if the broker should store the messages of the devices while the adapter is not running. Brokers usually do this only for messages with QoS 1 or 2, so **Default QoS** must be `1` or `2` too. Tasmota sends with QoS 0, its messages are not stored.
 
 ### Full topic structures
 
-The usual Tasmota `FullTopic` settings are supported and detected automatically per device, commands are sent back in the same structure:
+In bridge mode the usual Tasmota `FullTopic` settings are detected automatically per device, commands are sent back in the same structure. The built-in server supports only the first one completely.
 
 | FullTopic | Example | Command |
 |---|---|---|
@@ -137,7 +179,9 @@ The usual Tasmota `FullTopic` settings are supported and detected automatically 
 | `gateway/%prefix%/%topic%/` | `gateway/tele/lamp/STATE` | `gateway/cmnd/lamp/POWER` |
 | `gateway/%topic%/%prefix%/` | `gateway/lamp/tele/STATE` | `gateway/lamp/cmnd/POWER` |
 
-Nested topics like `tele/house/floor1/lamp/STATE` work as well. A fix prefix in front of the full topic (last two lines, e.g. for several gateways on one broker) is only recognized if the subscriptions cover it, so add e.g. `gateway/tele/#, gateway/stat/#` to **Topics to subscribe**. The same is true for the `%topic%/%prefix%/` structure, which is covered by `+/tele/+, +/stat/+` by default.
+Nested topics like `tele/house/floor1/lamp/STATE` work as well. For nested topics and for the last line of the table only the [known values](#topics) and the [additional topics](#additional-topics) are stored, no states are created for other values.
+
+A fixed prefix in front of the full topic (last two lines, e.g. for several gateways on one broker) is only recognized if the subscriptions cover it, so add e.g. `gateway/tele/#, gateway/stat/#` (third line) or `gateway/+/tele/+, gateway/+/stat/+` (last line) to **Topics to subscribe**. The same is true for the `%topic%/%prefix%/` structure, which is covered by `+/tele/+, +/stat/+` by default.
 
 ### Encrypted connections
 
@@ -160,18 +204,12 @@ Because the external broker keeps running while the adapter restarts, the device
 With the built-in broker the `alive` state follows the TCP connection of the device. In bridge mode the last will topic (`tele/<topic>/LWT`) is used instead: `Online` sets `alive` to true, `Offline` to false.
 
 ## Auto-creation of objects
-In the web config, you can determine which MQTT telegrams create the new objects not in default data points:
-
-* `TELE_SENSOR` - creates objects from `tele/xxx/SENSOR` telegrams
-* `TELE_STATE` - creates objects from `tele/xxx/STATE` telegrams
-* `STAT_RESULT` - creates objects from `stat/xxx/RESULT` telegrams
-* `TELE_SWITCH` - creates objects from `tele/xxx/SWITCH` telegrams of remote controls (on by default)
-
-Usually TELE_SENSOR should be sufficient for most users.
+The options in **Auto creation of states** decide which telegrams create states for values the adapter does not know, see the table in [Topics](#topics). `tele/SENSOR`, `tele/STATE` and `tele/SWITCH` are on by default, this is sufficient for most users.
 
 **Remote controls:** the Berry script [Tasmota-eWeLinkRemote](https://github.com/Flobul/Tasmota-eWeLinkRemote) (eWeLink R5, S-MATE) sends every press as `tele/xxx/SWITCH = {"Button1":{"Action":"single"},"Signal":-61,"DeviceId":"5AC87680",...}`. It is stored in `Button1_Action` (`single`, `double` or `hold`) and `Signal`, `DeviceId`, `DeviceType`, `Sequence`, `Timestamp`. Every press is written, also the same action again. `DeviceId` is written before `ButtonX_Action`, so a script triggered by the button can read which remote was pressed.
 
-**Additional topics:** values on other topics than the ones above are ignored, unless the last part of the topic is listed in `Additional topics` (separated by commas, `*` as wildcard, case is ignored), e.g. `PIR*, Motion`:
+### Additional topics
+Values on unknown topics are ignored, unless the last part of the topic is listed in **Additional topics** (separated by commas, `*` as wildcard, case is ignored), e.g. `PIR*, Motion`. Enter only the last part, `PIR1` and not `stat/xxx/PIR1`:
 
 * A plain value creates a read-only state with the name of the topic: `stat/xxx/PIR1 = ON` creates `PIR1`. The type is detected from the first value: a number (`1`, `25.4`), on/off (`ON`, `OFF`) or a text. An existing state keeps its type, values which do not fit (e.g. `TOGGLE` for on/off) are ignored.
 * JSON is processed like `tele/xxx/SENSOR`, but under the name of the topic: `tele/xxx/Motion = {"State":"detected"}` creates `Motion_State` (`Motion.State` with `Create object tree`).
@@ -179,21 +217,20 @@ Usually TELE_SENSOR should be sufficient for most users.
 
 With several remote controls, the Berry script can send every remote on a separate topic, e.g. `EweTopicMode 3 %prefix%/%topic%/Remote_%alias%` with the additional topic `Remote_*`. Then every remote gets its own states (`Remote_kitchen_Button1_Action`, ...).
 
-* `Create object tree` creates objects as tree structure
+### Create object tree
+This option creates the states in a tree structure, e.g. `SENSOR.BME280.Temperature` instead of `BME280_Temperature`.
 
-**Warning!** This option will mess up your sonoff object tree! You have to redo all the settings for storage...
+**Warning!** The option changes the IDs of most states. The old states are not deleted, but most of them are not updated anymore. You have to change the history settings, visualizations and scripts to the new IDs.
 Store the object structure as a JSON file, so you can recreate your old structure.
-Best is to stop the adapter, delete all objects under sonoff and start the adapter again.
+If you do not need the old states anymore, it is best to stop the adapter, delete all objects under sonoff and start the adapter again.
 
 ## Flags for LED controllers
-The mode states will be created only if the device has one of the states:
+Two switches are created together with the color states, as soon as the device sends `Color` for the first time:
 
-- `Red`, `Green`, `Blue`, `WW`, `CW`, `Color`, `RGB_POWER`, `WW_POWER`, `CW_POWER`, `Hue`, `Saturation`
+* `modeLedExor` (default `false`): if it is `true`, switching on the white LEDs (`WW_POWER`, `CW_POWER`) switches off the color LEDs, and switching on the color LEDs (`RGB_POWER`) switches off the white LEDs.
+* `modeReadColors` (default `true`): the colors reported by the device are written into `Color`, `Red`, `Green`, `Blue`, `WW`, `CW`, `RGB_POWER`, `WW_POWER` and `CW_POWER`. If it is `false`, the reported colors are ignored.
 
-States:
-
-* `modeLedExor` - exor for white LEDs and color LEDs => if the white LEDs are switched on, color LEDs are switched off and vice versa (default true)
-* `modeReadColors` - allow for color read from MQTT (default false)
+The adapter reads each switch only once per device. Restart the instance after you have changed one of them. Restart it also once after a new LED device has sent its first colors, until then the reported colors are ignored. With [Create object tree](#create-object-tree) the switches have no effect and the reported colors are not stored.
 
 ## Roles of the objects since 5.0
 Since version 5.0 the objects get roles which the type-detector recognizes correctly, so that adapters like Alexa (iot), Matter, Material or devices find the right devices: a relay as light or socket, a light with its color, dimmer and effect, a temperature sensor and so on. Before, e.g. `Wifi_Channel` or `MqttPort` were detected as dimmer and `POWER` of an RGB light was replaced by `WW_POWER`.
@@ -223,6 +260,19 @@ The devices are shown in the device manager of the admin with their relays, dimm
 
 The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm) live.
 
+## Comparison of ioBroker adapters using MQTT protocol
+If only Tasmota or OpenBeken devices should be connected, use `ioBroker.sonoff`.
+For other cases, compare the options:
+
+| Feature | ioBroker.sonoff | [ioBroker.mqtt](https://github.com/ioBroker/ioBroker.mqtt/) (in broker mode) | [ioBroker.mqtt](https://github.com/ioBroker/ioBroker.mqtt/) (in client mode) | [ioBroker.mqtt-client](https://github.com/iobroker-community-adapters/ioBroker.mqtt-client) |
+|---|---|---|---|---|
+| Has a built-in MQTT broker | yes | yes | no | no |
+| Relays messages to other MQTT subscribers | no (in bridge mode the external broker does it) | yes | not applicable | not applicable |
+| External MQTT broker | optional (bridge mode) | unsupported | required | required |
+| Tasmota MQTT messages to ioBroker objects | one state per value with type, unit and role | 1:1 processing of all messages | 1:1 processing of subscribed messages | 1:1 processing of subscribed messages |
+| Other MQTT messages to ioBroker objects | only OpenBeken, known names and [additional topics](#additional-topics) | 1:1 processing of all messages | 1:1 processing of subscribed messages | 1:1 processing of subscribed messages |
+| Publish ioBroker values as MQTT messages | only commands to the devices | configured subtrees | configured subtrees | individually configured values |
+
 <!--
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
@@ -231,6 +281,8 @@ The device card shows the connection and the Wi-Fi signal (`Wifi_Signal` in dBm)
 ### **WORK IN PROGRESS**
 * (@Voodoo2man) Create missing parent folders for nested device states and the client list, also in existing installations.
 * (@Schimi1983) Energy counters in kWh have the current roles: `Total`, `Total_in`: `value.energy.consumed`, `Today`, `Yesterday`, `TodaySumImport`: `value.energy`, `Total_out`, `TodaySumExport`, `ExportActive`: `value.energy.produced`. `Power` of an installation older than 3.3 gets `value.power`. So the type-detector takes `Total` and not `Yesterday` as the consumption of a socket and finds its power. The roles of existing states are updated, a role or unit changed by you is kept. Scripts, visualizations and aliases which select these states by their role must be adjusted
+* (@Schimi1983) README: added the first steps, a table of the settings, a table of the topics and solutions for common problems, corrected the default values of `modeLedExor` and `modeReadColors`
+* (@Schimi1983) Configuration page: port and IP of the built-in server have their own heading, added help texts, a warning before "Create object tree" is changed and a check of "Additional topics", corrected the translations
 
 ### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets
