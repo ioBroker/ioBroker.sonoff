@@ -355,6 +355,9 @@ class MQTTBridge extends mqttBase_1.default {
         this.deviceNames[topicPrefix] = { name: newName, priority };
         const objects = await this.adapter.getForeignObjectsAsync(`${oldPrefix}.*`);
         for (const [oldId, obj] of Object.entries(objects)) {
+            if (!obj) {
+                continue;
+            }
             const suffix = oldId.slice(oldPrefix.length);
             const newId = `${newPrefix}${suffix}`;
             const { _id, ...objWithoutId } = obj;
