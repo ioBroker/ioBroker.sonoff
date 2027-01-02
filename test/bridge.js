@@ -367,6 +367,77 @@ describe('MQTT bridge (external broker)', function () {
         await bridge.destroy();
     });
 
+    // The RF bridge sends a value and a group with the same name, a state must not have children
+    const RF_GROUP = ['tele/rf/RESULT', '{"RfRaw":{"Data":"AA B1 04 55"}}'];
+    const RF_KEY_GROUP = ['stat/rf/RESULT', '{"RfKey1":{"Sync":14700,"Low":460,"High":1390,"Data":"D0E014"}}'];
+    const RF_VALUES = [
+        ['stat/rf/RESULT', '{"RfRaw":"ON"}'],
+        ['stat/rf/RESULT', '{"RfKey1":"Learned sent"}'],
+    ];
+    for (const OBJ_TREE of [false, true]) {
+        for (const valueFirst of [false, true]) {
+            it(`stores the keys of an RF bridge (OBJ_TREE: ${OBJ_TREE}, value first: ${valueFirst})`, async () => {
+                const { adapter, bridge, client, send } = setup({ OBJ_TREE });
+                const warnings = [];
+                adapter.log.warn = text => warnings.push(text);
+                const groups = [RF_GROUP, RF_KEY_GROUP];
+                await send('stat/rf/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_123456"}}');
+                for (const message of valueFirst ? [...RF_VALUES, ...groups] : [...groups, ...RF_VALUES]) {
+                    await send(...message);
+                }
+
+                const prefix = `sonoff.0.DVES_123456.${OBJ_TREE ? 'RESULT.' : ''}`;
+                const values = Object.fromEntries(
+                    Object.keys(adapter.states)
+                        .filter(id => id.startsWith(`${prefix}Rf`))
+                        .map(id => [id.slice(prefix.length), adapter.states[id].val]),
+                );
+                assert.deepStrictEqual(values, {
+                    RfRaw: 'ON',
+                    RfRaw_Data: 'AA B1 04 55',
+                    RfKey1: 'Learned sent',
+                    RfKey1_Sync: 14700,
+                    RfKey1_Low: 460,
+                    RfKey1_High: 1390,
+                    RfKey1_Data: 'D0E014',
+                });
+                for (const name of Object.keys(values)) {
+                    assert.strictEqual(adapter.objects[prefix + name]?.type, 'state', name);
+                    assert.strictEqual(adapter.objects[prefix + name]._id, prefix + name);
+                }
+                assert.ok(!Object.keys(adapter.objects).some(id => /\.Rf(Key1|Raw)\./.test(id)));
+                assert.deepStrictEqual(warnings, []);
+
+                // the command still has the name of the key
+                client.published.length = 0;
+                await bridge.onStateChange(`${prefix}RfKey1`, { val: '1', ack: false });
+                await delay(50);
+                assert.deepStrictEqual(client.published, [{ topic: 'cmnd/rf/RfKey1', payload: '1' }]);
+
+                await bridge.destroy();
+            });
+        }
+    }
+
+    it('keeps the existing states of an RF key below the key', async () => {
+        const { adapter, bridge, send } = setup({ OBJ_TREE: true });
+        const key = 'sonoff.0.DVES_123456.RESULT.RfKey1';
+        for (const name of ['Sync', 'Low', 'High', 'Data']) {
+            const id = `${key}.${name}`;
+            const type = name === 'Data' ? 'string' : 'number';
+            adapter.objects[id] = { _id: id, type: 'state', common: { name, type, role: 'state' }, native: {} };
+        }
+        await send('stat/rf/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_123456"}}');
+        await send(...RF_KEY_GROUP);
+        await send(...RF_VALUES[1]);
+
+        assert.strictEqual(adapter.states[`${key}.Sync`]?.val, 14700);
+        assert.strictEqual(adapter.states[`${key}.Data`]?.val, 'D0E014');
+        assert.strictEqual(adapter.states[key]?.val, 'Learned sent');
+        assert.ok(!Object.keys(adapter.objects).some(id => id.startsWith(`${key}_`)));
+        await bridge.destroy();
+    });
+
     it('sets alive and its inverse unreach from the last will topic', async () => {
         const { adapter, bridge, send } = setup();
 

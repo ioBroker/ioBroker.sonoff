@@ -224,6 +224,8 @@ This option creates the states in a tree structure, e.g. `SENSOR.BME280.Temperat
 Store the object structure as a JSON file, so you can recreate your old structure.
 If you do not need the old states anymore, it is best to stop the adapter, delete all objects under sonoff and start the adapter again.
 
+An RF bridge sends `RfKey1` to `RfKey16` and `RfRaw` as a plain value and as a group. So the values of these groups are stored beside the value: `RESULT.RfKey1_Sync` and not `RESULT.RfKey1.Sync`. Existing states keep their IDs until you start `Delete and recreate all states of this device` in the device manager.
+
 ## Flags for LED controllers
 Two switches are created together with the color states, as soon as the device sends `Color` for the first time:
 
@@ -280,6 +282,7 @@ For other cases, compare the options:
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@Apollon77) Revised all texts and the translations
+* (@Schimi1983) Fixed: with `Create object tree`, an RF bridge got states below other states, e.g. `RESULT.RfKey1.Sync` below `RESULT.RfKey1`, or the value of `RESULT.RfKey1` was not stored. New states get the ID `RESULT.RfKey1_Sync`, existing ones keep their ID until you start `Delete and recreate all states of this device` in the device manager
 
 ### 5.6.0 (2027-01-02)
 * (@Voodoo2man) Create missing parent folders for nested device states and the client list, also in existing installations.
