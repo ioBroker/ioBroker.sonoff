@@ -80,7 +80,7 @@
     "Web password of the devices": "Senha web dos dispositivos",
     "Only required for devices with a web password": "Necessária apenas para dispositivos com senha web",
     "Devices (%s)": "Dispositivos (%s)",
-    "Select all": "Selecionar todos",
+    "Select all": "Selecionar tudo",
     "password protected": "protegido por senha",
     "MQTT disabled": "MQTT desativado",
     "Already connected (%s)": "Já conectados (%s)",
