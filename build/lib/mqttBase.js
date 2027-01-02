@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BACKLOG = exports.FORBIDDEN_CHARS = void 0;
+exports.BACKLOG = exports.WARN_INTERVAL = exports.FORBIDDEN_CHARS = void 0;
 exports.escapeControlChars = escapeControlChars;
 exports.compileTopicPatterns = compileTopicPatterns;
 exports.detectValueType = detectValueType;
@@ -46,7 +46,7 @@ const hueCalc = true;
 exports.FORBIDDEN_CHARS = /[\]\\[*,;'"`<>\\?]/g;
 const NO_PREFIX = '';
 /** A device with a wrong password retries every few seconds: warn about it only once per hour */
-const WARN_INTERVAL = 3_600_000;
+exports.WARN_INTERVAL = 3_600_000;
 /**
  * Escapes control characters, e.g. a 0x00 byte of a corrupted MQTT message, as `\x00`. A text received
  * from a device is written to the log in one line then and does not corrupt the log file.
@@ -143,6 +143,8 @@ class MQTTBase {
     // without prototype, as the IDs come from the devices: "constructor" must not be found in an empty list
     clients = Object.create(null);
     clientsUpdate = Promise.resolve();
+    /** Running updates of "alive" and "unreach", the key is the `iobId` of the device */
+    aliveUpdates = new Map();
     tasks = [];
     taskCallbacks = [];
     mappingClients = Object.create(null);
@@ -752,7 +754,7 @@ class MQTTBase {
         text = escapeControlChars(text);
         const now = Date.now();
         const repeated = this.repeatedWarnings[key];
-        if (repeated && now - repeated.lastWarning < WARN_INTERVAL) {
+        if (repeated && now - repeated.lastWarning < exports.WARN_INTERVAL) {
             repeated.attempts++;
             this.adapter.log.debug(text);
             return;
@@ -761,7 +763,7 @@ class MQTTBase {
         this.adapter.log.warn(`${text.replace(/\.$/, '')}${attempts}. Further attempts are logged as debug for one hour`);
         // forget the ones which did not try again, so random client IDs do not fill the memory
         for (const id in this.repeatedWarnings) {
-            if (now - this.repeatedWarnings[id].lastWarning >= WARN_INTERVAL) {
+            if (now - this.repeatedWarnings[id].lastWarning >= exports.WARN_INTERVAL) {
                 delete this.repeatedWarnings[id];
             }
         }
@@ -825,8 +827,9 @@ class MQTTBase {
                     if (updateRole) {
                         obj.common.role = common.role;
                         obj.common.write = common.write;
+                        // missing in the older versions, but the user can have set e.g. "m³" for a gas meter
                         for (const attr of ['unit', 'min', 'max']) {
-                            if (common[attr] !== undefined) {
+                            if (common[attr] !== undefined && obj.common[attr] === undefined) {
                                 obj.common[attr] = common[attr];
                             }
                         }
@@ -976,11 +979,27 @@ class MQTTBase {
     async updateConnectionState(clientNames) {
         await this.adapter.setStateAsync('info.connection', clientNames.join(','), true);
     }
-    async updateAlive(client, alive) {
-        const idAlive = `${this.adapter.namespace}.${client.iobId}.alive`;
-        const state = await this.adapter.getForeignStateAsync(idAlive);
+    updateAlive(client, alive) {
+        // One after the other for every device: a device can connect again while the end of its old connection is
+        // written. Else "false" of the old connection could overwrite "true" of the new one
+        const { iobId } = client;
+        const update = (this.aliveUpdates.get(iobId) || Promise.resolve()).then(() => this.writeAlive(iobId, alive));
+        const done = update
+            .catch(() => {
+            // The caller receives the error, but a failed update must not block later updates
+        })
+            .then(() => {
+            if (this.aliveUpdates.get(iobId) === done) {
+                this.aliveUpdates.delete(iobId);
+            }
+        });
+        this.aliveUpdates.set(iobId, done);
+        return update;
+    }
+    async writeAlive(iobId, alive) {
+        const state = await this.adapter.getForeignStateAsync(`${this.adapter.namespace}.${iobId}.alive`);
         if (!state || state.val !== alive) {
-            await this.setAlive(client.iobId, alive);
+            await this.setAlive(iobId, alive);
         }
     }
     /** Writes "alive" and its inverse "unreach" of a device */
@@ -1114,6 +1133,12 @@ class MQTTBase {
                 const replaceAttr = datapoints_1.default[typeKey].replace || attr;
                 if (datapoints_1.default[typeKey].storeMap) {
                     client._map[replaceAttr] = topic.replace(/^\w+\//, 'cmnd/').replace(/\/\w+$/, `/${replaceAttr}`);
+                }
+                // With "Create object tree" the group is in the prefix, so the definition of "Channel" (a writable
+                // level) was used instead of "Wifi_Channel"
+                if (attr === 'Channel' && prefix.endsWith('.Wifi')) {
+                    Object.assign(obj.data.common, datapoints_1.default.Wifi_Channel);
+                    obj.legacyRoles = datapoints_1.legacyRoles.Wifi_Channel;
                 }
                 // handle dynamic pressure unit override
                 if (attr === 'Pressure' && pressureUnit && typeof pressureUnit === 'string') {
@@ -1275,7 +1300,9 @@ class MQTTBase {
                         attributes.type = 'string';
                         val = (val || '').toString();
                     }
-                    const autoRole = datapoints_1.autoRoles[path.length ? `${path.join('_')}_${attr}` : attr];
+                    // with "Create object tree" the group is in the prefix
+                    const group = path.length ? path : prefix.endsWith('.Wifi') ? ['Wifi'] : [];
+                    const autoRole = datapoints_1.autoRoles[[...group, attr].join('_')];
                     if (autoRole) {
                         attributes.role = autoRole.role;
                         if (autoRole.unit) {
@@ -1331,8 +1358,11 @@ class MQTTBase {
             await this.updateAlive(client, lwt !== 'offline');
             return;
         }
-        // update alive state
-        await this.updateAlive(client, true);
+        // The last will of a closed connection with another topic than LWT, e.g. "<device>/connected" of OpenBeken, is
+        // not a sign of life
+        if (!client._closing) {
+            await this.updateAlive(client, true);
+        }
         // All messages wait till the setting is read, else the ones which do not need it would overtake the others
         const readColorsId = `${this.adapter.namespace}.${client.iobId}.modeReadColors`;
         this.cachedReadColors[readColorsId] ||= this.adapter.getForeignStateAsync(readColorsId).then(state => !!state?.val, () => false);

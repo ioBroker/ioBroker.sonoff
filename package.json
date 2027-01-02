@@ -16,10 +16,10 @@
     "esp"
   ],
   "dependencies": {
-    "@iobroker/adapter-core": "^3.4.3",
-    "@iobroker/dm-utils": "^3.2.2",
-    "@iobroker/type-detector": "^6.2.0",
-    "mqtt": "^5.17.0",
+    "@iobroker/adapter-core": "^4.0.0",
+    "@iobroker/dm-utils": "^3.3.0",
+    "@iobroker/type-detector": "^6.4.0",
+    "mqtt": "^5.18.1",
     "mqtt-connection": "^4.1.0"
   },
   "devDependencies": {
@@ -27,17 +27,17 @@
     "@alcalzone/release-script-plugin-iobroker": "^5.2.0",
     "@alcalzone/release-script-plugin-license": "^5.2.2",
     "@alcalzone/release-script-plugin-manual-review": "^5.2.0",
-    "@iobroker/adapter-dev": "^1.5.0",
-    "@iobroker/build-tools": "^3.0.3",
+    "@iobroker/adapter-dev": "^2.0.0",
+    "@iobroker/build-tools": "^4.0.0",
     "@iobroker/eslint-config": "^2.3.4",
-    "@iobroker/testing": "^6.3.4",
-    "@iobroker/types": "^7.2.5",
+    "@iobroker/testing": "^6.3.6",
+    "@iobroker/types": "^8.0.5",
     "@tsconfig/node22": "^22.0.8",
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "typescript": "~6.0.3"
   },
   "overrides": {
-    "glob": "^14.0.2",
+    "glob": "^15.0.3",
     "mocha": {
       "minimatch": "^11.0.5"
     },
@@ -70,7 +70,7 @@
     "update-packages": "npx -y npm-check-updates --upgrade"
   },
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.22.2"
   },
   "license": "MIT"
 }

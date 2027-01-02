@@ -8,7 +8,7 @@ export const FORBIDDEN_CHARS = /[\]\\[*,;'"`<>\\?]/g;
 const NO_PREFIX = '';
 
 /** A device with a wrong password retries every few seconds: warn about it only once per hour */
-const WARN_INTERVAL = 3_600_000;
+export const WARN_INTERVAL = 3_600_000;
 
 /**
  * Escapes control characters, e.g. a 0x00 byte of a corrupted MQTT message, as `\x00`. A text received
@@ -184,6 +184,8 @@ export default abstract class MQTTBase {
     // without prototype, as the IDs come from the devices: "constructor" must not be found in an empty list
     protected readonly clients: { [key: string]: MQTTClient } = Object.create(null);
     private clientsUpdate: Promise<void> = Promise.resolve();
+    /** Running updates of "alive" and "unreach", the key is the `iobId` of the device */
+    private readonly aliveUpdates = new Map<string, Promise<void>>();
     protected readonly tasks: Task[] = [];
     protected taskCallbacks: (() => void)[] = [];
     protected mappingClients: { [iobId: string]: string } = Object.create(null);
@@ -1002,8 +1004,9 @@ export default abstract class MQTTBase {
                     if (updateRole) {
                         obj.common.role = common.role;
                         obj.common.write = common.write;
+                        // missing in the older versions, but the user can have set e.g. "m³" for a gas meter
                         for (const attr of ['unit', 'min', 'max'] as const) {
-                            if (common[attr] !== undefined) {
+                            if (common[attr] !== undefined && obj.common[attr] === undefined) {
                                 (obj.common as Record<string, unknown>)[attr] = common[attr];
                             }
                         }
@@ -1163,12 +1166,28 @@ export default abstract class MQTTBase {
         await this.adapter.setStateAsync('info.connection', clientNames.join(','), true);
     }
 
-    protected async updateAlive(client: MQTTClient, alive: boolean): Promise<void> {
-        const idAlive = `${this.adapter.namespace}.${client.iobId}.alive`;
+    protected updateAlive(client: MQTTClient, alive: boolean): Promise<void> {
+        // One after the other for every device: a device can connect again while the end of its old connection is
+        // written. Else "false" of the old connection could overwrite "true" of the new one
+        const { iobId } = client;
+        const update = (this.aliveUpdates.get(iobId) || Promise.resolve()).then(() => this.writeAlive(iobId, alive));
+        const done = update
+            .catch(() => {
+                // The caller receives the error, but a failed update must not block later updates
+            })
+            .then(() => {
+                if (this.aliveUpdates.get(iobId) === done) {
+                    this.aliveUpdates.delete(iobId);
+                }
+            });
+        this.aliveUpdates.set(iobId, done);
+        return update;
+    }
 
-        const state = await this.adapter.getForeignStateAsync(idAlive);
+    private async writeAlive(iobId: string, alive: boolean): Promise<void> {
+        const state = await this.adapter.getForeignStateAsync(`${this.adapter.namespace}.${iobId}.alive`);
         if (!state || state.val !== alive) {
-            await this.setAlive(client.iobId, alive);
+            await this.setAlive(iobId, alive);
         }
     }
 
@@ -1322,6 +1341,13 @@ export default abstract class MQTTBase {
 
                 if (types[typeKey].storeMap) {
                     client._map[replaceAttr] = topic.replace(/^\w+\//, 'cmnd/').replace(/\/\w+$/, `/${replaceAttr}`);
+                }
+
+                // With "Create object tree" the group is in the prefix, so the definition of "Channel" (a writable
+                // level) was used instead of "Wifi_Channel"
+                if (attr === 'Channel' && prefix.endsWith('.Wifi')) {
+                    Object.assign(obj.data.common, types.Wifi_Channel);
+                    obj.legacyRoles = legacyRoles.Wifi_Channel;
                 }
 
                 // handle dynamic pressure unit override
@@ -1527,7 +1553,9 @@ export default abstract class MQTTBase {
                         val = (val || '').toString();
                     }
 
-                    const autoRole = autoRoles[path.length ? `${path.join('_')}_${attr}` : attr];
+                    // with "Create object tree" the group is in the prefix
+                    const group = path.length ? path : prefix.endsWith('.Wifi') ? ['Wifi'] : [];
+                    const autoRole = autoRoles[[...group, attr].join('_')];
                     if (autoRole) {
                         attributes.role = autoRole.role;
                         if (autoRole.unit) {
@@ -1588,8 +1616,11 @@ export default abstract class MQTTBase {
             return;
         }
 
-        // update alive state
-        await this.updateAlive(client, true);
+        // The last will of a closed connection with another topic than LWT, e.g. "<device>/connected" of OpenBeken, is
+        // not a sign of life
+        if (!client._closing) {
+            await this.updateAlive(client, true);
+        }
 
         // All messages wait till the setting is read, else the ones which do not need it would overtake the others
         const readColorsId = `${this.adapter.namespace}.${client.iobId}.modeReadColors`;

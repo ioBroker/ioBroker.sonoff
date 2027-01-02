@@ -1,10 +1,40 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.findShortenedStates = findShortenedStates;
-const datapoints_1 = __importDefault(require("./datapoints"));
+const datapoints_1 = __importStar(require("./datapoints"));
 /** Keys of the data points which contain "_", grouped by their last part */
 function getKeysByLastPart() {
     const keys = {};
@@ -54,10 +84,16 @@ async function findShortenedStates(adapter) {
             const definition = datapoints_1.default[key];
             const common = obj.common;
             const expected = `${id.substring(0, dot)}.${path}_${key}`;
+            // A shortened state is not updated anymore, so it can still have the role of an older version. The roles of
+            // the automatically created states say nothing: "Wind_Direction" is not a shortened "Shutter1_Direction"
+            const roles = [
+                definition.role,
+                ...(datapoints_1.legacyRoles[key] || []).filter(role => role !== 'state' && !datapoints_1.autoLegacyRoles.includes(role)),
+            ];
             // Either the state with the correct name exists already, or the state was created
             // from exactly this data point - otherwise it is a state of the device itself
             if (objects[expected] ||
-                (common.type === definition.type && common.role === definition.role && common.unit === definition.unit)) {
+                (common.type === definition.type && roles.includes(common.role) && common.unit === definition.unit)) {
                 found.push({ id, expected });
                 break;
             }

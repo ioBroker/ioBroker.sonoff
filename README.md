@@ -245,7 +245,8 @@ Since version 5.0 the objects get roles which the type-detector recognizes corre
   * diagnostic values (`Heap`, `LoadAvg`, `Wifi_Channel`, `HTTP_API`, ...): `info.status`, `UptimeSec`: `value.interval`, `Wifi_Signal`: `value.rssi`
   * `POWER`, `POWER1`... with `switch.power`: `switch`
   * `RGB_POWER`, `WW_POWER`, `CW_POWER`: `switch.mode.color`, `switch.mode.white`, `switch.mode.coldwhite`, `Fade`, `modeLedExor`, `modeReadColors`: `switch.setting`, `Scheme`: `level.effect`, `CT`: `level.color.temperature`
-  * `Today`, `Yesterday`: `value.energy.consumed`, `Vcc`: `value.voltage.vcc`, `DewPoint`: `value.temperature.dewpoint`
+  * energy counters (changed after 5.5.4): `Total`, `Total_in`: `value.energy.consumed`, `Today`, `Yesterday`, `TodaySumImport`: `value.energy`, `Total_out`, `TodaySumExport`, `ExportActive`: `value.energy.produced`
+  * `Vcc`: `value.voltage.vcc`, `DewPoint`: `value.temperature.dewpoint`
   * automatically created states: texts `text`, writable numbers `state` (before `level`)
 
 A device with several relays (`POWER1`, `POWER2`, ...) in one channel is still detected only as one device, as the type-detector finds every device type only once per channel.
@@ -279,8 +280,19 @@ For other cases, compare the options:
 ## Changelog
 ### **WORK IN PROGRESS**
 * (@Voodoo2man) Create missing parent folders for nested device states and the client list, also in existing installations.
+* (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds, only the master has the connection to the devices or to the broker
+* (@GermanBluefox) The instance was killed after a second when it was stopped with connected devices: the open connections are closed now
+* (@reloxx13) Fixed: a device that reconnected while its previous connection was closing could remain missing from `info.connection` and stop receiving commands until it reconnected again (#676)
+* (@GermanBluefox) Fixed: `alive` and `unreach` could stay wrong after a fast reconnect, and `alive` of an OpenBeken device stayed `true` after its connection was closed (built-in MQTT server)
+* (@Schimi1983) Added limits for the built-in MQTT server: a connection must log in within 30 seconds with a login packet of at most 100 KB, and only 500 connections may wait for their login at the same time
+* (@Schimi1983) At most 100 clients with a failed login and 100 addresses with a failed TLS connection get their own warning per hour, all others share one. Very long client IDs are shortened in it
+* (@Schimi1983) Energy counters in kWh have the current roles: `Total`, `Total_in`: `value.energy.consumed`, `Today`, `Yesterday`, `TodaySumImport`: `value.energy`, `Total_out`, `TodaySumExport`, `ExportActive`: `value.energy.produced`. `Power` of an installation older than 3.3 gets `value.power`. So the type-detector takes `Total` and not `Yesterday` as the consumption of a socket and finds its power. The roles of existing states are updated, a role or unit changed by you is kept. Scripts, visualizations and aliases which select these states by their role must be adjusted
+* (@Schimi1983) With `Create object tree`, existing devices only get the new folder `INFO`. Folders above existing states, e.g. `STATE`, would remove enabled tiles in ioBroker.devices. `Delete and recreate all data points` in the device manager creates all folders
+* (@Schimi1983) With `Create object tree`, `Wifi.Channel`, `Wifi.LinkCount` and `Wifi.AP` get the role `info.status` as without it, and `Wifi.Channel` is read-only. So other adapters do not take them for the brightness of a dimmer
 * (@Schimi1983) README: added the first steps, a table of the settings, a table of the topics and solutions for common problems, corrected the default values of `modeLedExor` and `modeReadColors`
 * (@Schimi1983) Configuration page: port and IP of the built-in server have their own heading, added help texts, a warning before "Create object tree" is changed and a check of "Additional topics", corrected the translations
+* (@GermanBluefox) Updated packages (`@iobroker/adapter-core` 4.0)
+* (@GermanBluefox) Adapter requires node.js >= 22.22.2 now
 
 ### 5.5.4 (2026-12-27)
 * (@Schimi1983) Improved the login check of the built-in MQTT server and the handling of unexpected packets

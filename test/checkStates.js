@@ -62,6 +62,14 @@ describe('Check of the state names (#489)', () => {
 
     it('does not report correct states', async () => {
         const objects = Object.fromEntries([
+            // created automatically, "Shutter1_Direction" had the same role in older versions
+            state('sonoff.0.meter.Wind_Direction', {
+                name: 'Direction',
+                type: 'number',
+                role: 'value',
+                read: true,
+                write: false,
+            }),
             // the path is part of the key of the data point, so it is removed correctly
             state('sonoff.0.meter.VEML6075_UvIndex', {
                 name: 'UvIndex',
