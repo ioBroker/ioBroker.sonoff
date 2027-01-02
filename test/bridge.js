@@ -27,6 +27,9 @@ describe('MQTT bridge (external broker)', function () {
         assert.strictEqual(client.options.clientId, 'my_client');
         assert.strictEqual(client.options.keepalive, 30);
         assert.strictEqual(client.options.clean, false);
+        // otherwise the client would not subscribe with a resumed session, and no stored last will would arrive
+        assert.strictEqual(client.options.resubscribe, false);
+        assert.strictEqual(client.options.reconnectOnConnackError, true);
         assert.strictEqual(client.options.rejectUnauthorized, undefined, 'no TLS options without an encrypted URL');
         await bridge.destroy();
     });
@@ -634,6 +637,30 @@ describe('MQTT bridge (external broker)', function () {
         await bridge.destroy();
     });
 
+    it('moves the folders if the MQTT client ID of a device changes', async () => {
+        for (const OBJ_TREE of [false, true]) {
+            const { adapter, bridge, send } = setup({ OBJ_TREE });
+            const { objects } = adapter;
+            const folders = prefix =>
+                Object.keys(objects)
+                    .filter(id => id.startsWith(prefix) && objects[id].type === 'folder')
+                    .map(id => id.slice(prefix.length))
+                    .sort();
+            await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_123456"}}');
+            await send('tele/kitchen/INFO1', '{"Info1":{"Module":"Sonoff POW","Version":"16.1.0"}}');
+            await send('tele/kitchen/STATE', '{"POWER":"ON","Wifi":{"AP":1,"RSSI":58}}');
+            const before = folders('sonoff.0.DVES_123456.');
+            assert.deepStrictEqual(before, OBJ_TREE ? ['INFO', 'INFO.Info1', 'STATE', 'STATE.Wifi'] : ['INFO']);
+            objects['sonoff.0.DVES_123456.INFO'].common.name = 'My name';
+            await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"new_name"}}');
+
+            assert.ok(!Object.keys(objects).some(id => id.startsWith('sonoff.0.DVES_123456')), 'nothing must be left');
+            assert.deepStrictEqual(folders('sonoff.0.new_name.'), before);
+            assert.strictEqual(objects['sonoff.0.new_name.INFO'].common.name, 'My name');
+            await bridge.destroy();
+        }
+    });
+
     it('renames the objects if the MQTT client ID of a device changes', async () => {
         const { adapter, bridge, send } = setup();
 
@@ -690,6 +717,583 @@ describe('MQTT bridge (external broker)', function () {
         assert.strictEqual(adapter.states['sonoff.0.silent.Analog0']?.val, 298);
 
         await bridge.destroy();
+    });
+
+    describe('connection to the broker is lost', () => {
+        it('sets all devices to unreachable and back by their last will', async () => {
+            const { adapter, bridge, client, send } = setup();
+            const warnings = [];
+            adapter.log.warn = text => warnings.push(text);
+            await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_2"}}');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive']?.val, true);
+
+            // the client reports every unsuccessful attempt as "close"
+            client.emit('close');
+            client.emit('close');
+            await bridge.queue;
+            for (const id of ['DVES_1', 'DVES_2']) {
+                assert.strictEqual(adapter.states[`sonoff.0.${id}.alive`]?.val, false);
+                assert.strictEqual(adapter.states[`sonoff.0.${id}.unreach`]?.val, true);
+            }
+            assert.strictEqual(adapter.states['sonoff.0.info.connection']?.val, '');
+            assert.strictEqual(warnings.length, 1, warnings.join('\n'));
+
+            // the broker sends the stored messages after the subscription
+            client.emit('connect');
+            await send('tele/kitchen/LWT', 'Online', true);
+            await send('tele/garage/LWT', 'Offline', true);
+            await send('stat/garage/POWER', 'ON', true);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive']?.val, true);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.unreach']?.val, false);
+            assert.strictEqual(
+                adapter.states['sonoff.0.DVES_2.alive']?.val,
+                false,
+                'a stored message must not make an offline device alive',
+            );
+            assert.strictEqual(adapter.states['sonoff.0.DVES_2.POWER']?.val, true, 'but its value is used');
+
+            await send('tele/garage/STATE', '{"POWER":"OFF"}');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_2.alive']?.val, true, 'the device sends again');
+
+            await bridge.destroy();
+            client.emit('close');
+            assert.strictEqual(warnings.length, 1, 'the stop of the adapter is not a lost connection');
+        });
+
+        it('keeps the devices unreachable if a message arrives while the adapter stops', async () => {
+            const { adapter, bridge, client, send } = setup();
+            await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive']?.val, true);
+
+            const write = adapter.setForeignStateAsync;
+            let sent = false;
+            adapter.setForeignStateAsync = async (id, val, ack) => {
+                await write(id, val, ack);
+                if (id === 'sonoff.0.DVES_1.alive' && !adapter.states[id].val && !sent) {
+                    sent = true;
+                    client.emit('message', 'tele/kitchen/STATE', Buffer.from('{"POWER":"ON"}'), { qos: 0 });
+                }
+            };
+            await bridge.destroy();
+            await bridge.queue;
+            assert.ok(sent);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive']?.val, false);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.unreach']?.val, true);
+        });
+
+        it('discards the commands instead of sending them later', async () => {
+            const { adapter, bridge, client, send } = setup();
+            const infos = [];
+            await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            await send('tele/kitchen/STATE', '{"POWER":"OFF"}');
+            adapter.log.info = text => infos.push(text);
+            client.published.length = 0;
+            const write = async (id, val) => {
+                await adapter.setForeignStateAsync(id, val, false);
+                await bridge.onStateChange(id, { val, ack: false });
+            };
+
+            client.emit('close');
+            await bridge.queue;
+            await write('sonoff.0.DVES_1.POWER', true);
+            await write('sonoff.0.DVES_1.Backlog', 'POWER TOGGLE');
+            assert.strictEqual(bridge.sendCommand('DVES_1', 'Upgrade', '1'), false);
+            assert.strictEqual(
+                adapter.states['sonoff.0.DVES_1.Backlog'].ack,
+                false,
+                'a command which was not sent must not be confirmed',
+            );
+            assert.deepStrictEqual(infos, [
+                'Not connected to the external MQTT broker, command is discarded: sonoff.0.DVES_1.POWER',
+                'Not connected to the external MQTT broker, command is discarded: sonoff.0.DVES_1.Backlog',
+            ]);
+            bridge.config.ignoreNotConnectedWarnings = true;
+            await write('sonoff.0.DVES_1.POWER', false);
+            assert.strictEqual(infos.length, 2, 'the message can be switched off');
+
+            client.emit('connect');
+            await delay(50);
+            assert.deepStrictEqual(client.published, [], 'nothing may be sent later');
+
+            await write('sonoff.0.DVES_1.POWER', true);
+            await delay(50);
+            assert.deepStrictEqual(client.published, [{ topic: 'cmnd/kitchen/POWER', payload: 'ON' }]);
+
+            await bridge.destroy();
+        });
+
+        it('removes the commands which were not confirmed by the broker (QoS 1 and 2)', async () => {
+            const { bridge, client } = setup({ defaultQoS: 1 });
+
+            client.outgoing = { 17: { cb: () => {} }, 18: { cb: () => {} } };
+            client.emit('close');
+            assert.deepStrictEqual(client.outgoing, {}, 'the client would send them with the next connection');
+
+            await bridge.destroy();
+        });
+
+        it('does not send anything for messages which are processed after the loss', async () => {
+            const { bridge, client } = setup();
+            const receive = (topic, payload) =>
+                client.emit('message', topic, Buffer.from(payload), { qos: 0, retain: false });
+
+            receive('tele/kitchen/STATE', '{"POWER":"ON"}');
+            receive('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_2"}}');
+            client.emit('close');
+            await bridge.queue;
+            await delay(50);
+            assert.deepStrictEqual(client.published, []);
+
+            await bridge.destroy();
+        });
+
+        it('restores the state of devices without a stored last will', async () => {
+            const { adapter, bridge, client, send } = setup();
+            const alive = id => adapter.states[`sonoff.0.${id}.alive`]?.val;
+            // OpenBeken, was online
+            await send('obk/led_enableAll/get', '1');
+            // Tasmota, was online and is switched off during the outage
+            await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            // was already offline before the outage, the broker has lost its stored messages
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_2"}}');
+            await send('tele/garage/LWT', 'Offline');
+            assert.deepStrictEqual([alive('obk'), alive('DVES_1'), alive('DVES_2')], [true, true, false]);
+
+            client.emit('close');
+            await bridge.queue;
+            assert.deepStrictEqual([alive('obk'), alive('DVES_1'), alive('DVES_2')], [false, false, false]);
+
+            const timers = [];
+            const { setTimeout: originalSetTimeout } = adapter;
+            adapter.setTimeout = (cb, ms) => timers.push({ cb, ms });
+            client.emit('connect');
+            adapter.setTimeout = originalSetTimeout;
+            assert.deepStrictEqual(
+                timers.map(timer => timer.ms),
+                [10_000],
+            );
+            await send('tele/kitchen/LWT', 'Offline', true);
+            assert.deepStrictEqual([alive('obk'), alive('DVES_1'), alive('DVES_2')], [false, false, false]);
+
+            timers[0].cb();
+            await bridge.queue;
+            assert.deepStrictEqual([alive('obk'), alive('DVES_1'), alive('DVES_2')], [true, false, false]);
+
+            await bridge.destroy();
+        });
+
+        it('never reports an offline device as alive, whatever order the stored messages have', async () => {
+            const { adapter, bridge, client, send } = setup();
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_2"}}');
+            await send('tele/garage/LWT', 'Offline');
+            const written = [];
+            const { setForeignStateAsync } = adapter;
+            adapter.setForeignStateAsync = (id, val, ack) => {
+                if (id === 'sonoff.0.DVES_2.alive') {
+                    written.push(val && typeof val === 'object' ? val.val : val);
+                }
+                return setForeignStateAsync(id, val, ack);
+            };
+
+            client.emit('close');
+            await bridge.queue;
+            client.emit('connect');
+            await send('tele/garage/SENSOR', '{"ENERGY":{"Power":5}}', true);
+            await send('tele/garage/LWT', 'Offline', true);
+            await bridge.restoreAlive();
+            assert.ok(!written.includes(true), JSON.stringify(written));
+            assert.strictEqual(adapter.states['sonoff.0.DVES_2.ENERGY_Power']?.val, 5, 'the value is stored');
+
+            await bridge.destroy();
+        });
+
+        it('does not take a stored value as a sign of life of a device which was switched off meanwhile', async () => {
+            const { adapter, bridge, client, send } = setup();
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_2"}}');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_2.alive']?.val, true);
+
+            client.emit('close');
+            await bridge.queue;
+            client.emit('connect');
+            // the stored value comes before the stored last will
+            await send('tele/garage/SENSOR', '{"ENERGY":{"Power":5}}', true);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_2.ENERGY_Power']?.val, 5, 'the value is stored');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_2.alive']?.val, false);
+            await send('tele/garage/LWT', 'Offline', true);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_2.alive']?.val, false);
+
+            await bridge.destroy();
+        });
+
+        it('logs a repeated error only once till the connection is established', async () => {
+            const { adapter, bridge, client } = setup();
+            const errors = [];
+            adapter.log.error = text => errors.push(text);
+
+            client.emit('close');
+            client.emit('error', new Error('connect ECONNREFUSED 127.0.0.1:1883'));
+            client.emit('error', new Error('connect ECONNREFUSED 127.0.0.1:1883'));
+            client.emit('error', Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' }));
+            assert.strictEqual(errors.length, 2, errors.join('\n'));
+            assert.ok(errors[1].startsWith('External MQTT broker error: ECONNREFUSED'), errors[1]);
+
+            client.emit('connect');
+            client.emit('close');
+            client.emit('error', new Error('connect ECONNREFUSED 127.0.0.1:1883'));
+            assert.strictEqual(errors.length, 3, 'a new outage must be reported again');
+
+            await bridge.destroy();
+        });
+
+        it('asks an unknown device for its name again', async () => {
+            const { adapter, bridge, client, send } = setup();
+            const questions = () => client.published.filter(p => p.topic === 'cmnd/kitchen/Status').length;
+
+            await send('tele/kitchen/STATE', '{"POWER":"ON"}');
+            assert.strictEqual(questions(), 1);
+            client.emit('close');
+            await bridge.queue;
+            assert.deepStrictEqual(bridge.pendingTimers, {}, 'the device may not be created without its answer');
+
+            client.emit('connect');
+            await send('tele/kitchen/STATE', '{"POWER":"ON"}');
+            assert.strictEqual(questions(), 2);
+            await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.POWER']?.val, true);
+
+            await bridge.destroy();
+        });
+    });
+
+    // https://github.com/ioBroker/ioBroker.sonoff/issues/653
+    describe('device is switched off when the adapter starts', () => {
+        /** The objects of the previous start, the user has changed the names */
+        const createKnownDevice = (adapter, id) => {
+            const add = (suffix, type, common) =>
+                (adapter.objects[`sonoff.0.${id}${suffix}`] = {
+                    _id: `sonoff.0.${id}${suffix}`,
+                    type,
+                    common: { name: `My ${suffix || 'device'}`, ...common },
+                    native: {},
+                });
+            add('', 'channel');
+            add('.alive', 'state', { type: 'boolean', role: 'indicator.reachable' });
+            add('.unreach', 'state', { type: 'boolean', role: 'indicator.maintenance.unreach' });
+            add('.Backlog', 'state', { type: 'string', role: 'text' });
+            add('.POWER', 'state', { type: 'boolean', role: 'switch' });
+            // written by main.ts on start
+            adapter.states[`sonoff.0.${id}.alive`] = { val: false, ack: true, ts: 1 };
+            adapter.states[`sonoff.0.${id}.unreach`] = { val: true, ack: true, ts: 1 };
+        };
+        const getChannels = adapter =>
+            Object.values(adapter.objects)
+                .filter(obj => obj.type === 'channel')
+                .map(obj => obj._id);
+
+        it('does not create it a second time and names it by its MQTT client ID when it comes online', async () => {
+            const { adapter, bridge, client, send } = setup();
+            createKnownDevice(adapter, 'DVES_1');
+
+            await send('stat/garage/POWER', 'OFF', true);
+            await send('tele/garage/LWT', 'Offline', true);
+            await bridge.fallbackToTopicPrefix('garage');
+            await delay(50);
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1']);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive'].val, false);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.unreach'].val, true);
+
+            client.published.length = 0;
+            await send('tele/garage/LWT', 'Online');
+            assert.deepStrictEqual(client.published, [{ topic: 'cmnd/garage/Status', payload: '6' }]);
+            await send('tele/garage/INFO2', '{"Info2":{"Hostname":"tasmota-1"}}');
+            await send('tele/garage/STATE', '{"POWER":"ON","Hostname":"tasmota-1"}');
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1']);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.POWER']?.val, true);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive'].val, true);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.unreach'].val, false);
+            assert.strictEqual(adapter.objects['sonoff.0.DVES_1.alive'].common.name, 'My .alive');
+
+            await bridge.destroy();
+        });
+
+        it('asks again if the device comes online before the timeout', async () => {
+            const { bridge, client, send } = setup();
+
+            await send('tele/garage/LWT', 'Offline', true);
+            const timer = bridge.pendingTimers.garage;
+            assert.ok(timer);
+            client.published.length = 0;
+            await send('tele/garage/LWT', 'Online');
+            assert.deepStrictEqual(client.published, [{ topic: 'cmnd/garage/Status', payload: '6' }]);
+            assert.notStrictEqual(bridge.pendingTimers.garage, timer, 'the time to answer must start again');
+
+            await bridge.destroy();
+        });
+
+        it('asks again with every kind of message, but not because of a command of another client', async () => {
+            const { bridge, client, send } = setup({ externalBrokerTopics: '#' });
+
+            await send('tele/garage/LWT', 'Offline', true);
+            client.published.length = 0;
+            await send('cmnd/garage/POWER', 'ON');
+            assert.deepStrictEqual(client.published, []);
+            await send('tele/garage/STATE', '{"POWER":"ON"}');
+            assert.deepStrictEqual(client.published, [{ topic: 'cmnd/garage/Status', payload: '6' }]);
+
+            await bridge.destroy();
+        });
+
+        it('asks a second time after 5 seconds and uses the topic after 30 seconds', async () => {
+            const { adapter, bridge, client, send } = setup();
+            const timers = [];
+            adapter.setTimeout = (cb, ms) => timers.push({ cb, ms });
+            adapter.clearTimeout = () => {};
+            const questions = () => client.published.filter(p => p.topic === 'cmnd/garage/Status').length;
+
+            await send('tele/garage/STATE', '{"POWER":"ON"}');
+            assert.strictEqual(questions(), 1);
+            timers[0].cb();
+            assert.strictEqual(questions(), 2, 'the device may not have subscribed to its commands before');
+            timers[1].cb();
+            await bridge.queue;
+            assert.deepStrictEqual(
+                timers.map(timer => timer.ms),
+                [5_000, 25_000],
+            );
+            assert.ok(adapter.objects['sonoff.0.garage']);
+
+            await bridge.destroy();
+        });
+
+        it('does not create a sleeping device a second time, whose stored last will is "Online"', async () => {
+            const { adapter, bridge, client, send } = setup();
+            createKnownDevice(adapter, 'DVES_1');
+
+            // Tasmota disconnects properly before the deep sleep, so the broker does not send the last will
+            await send('tele/garage/LWT', 'Online', true);
+            await send('tele/garage/SENSOR', '{"AM2301":{"Temperature":21.5}}', true);
+            await bridge.fallbackToTopicPrefix('garage');
+            await delay(50);
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1']);
+
+            client.published.length = 0;
+            await send('tele/garage/SENSOR', '{"AM2301":{"Temperature":22.5}}');
+            assert.deepStrictEqual(client.published, [{ topic: 'cmnd/garage/Status', payload: '6' }]);
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1']);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.AM2301_Temperature']?.val, 22.5);
+
+            await bridge.destroy();
+        });
+
+        it('takes a message as sent by the device, if the broker sets the retain flag for all messages', async () => {
+            const { adapter, bridge, client, send } = setup();
+            createKnownDevice(adapter, 'DVES_1');
+
+            await send('tele/garage/LWT', 'Offline', true);
+            await bridge.fallbackToTopicPrefix('garage');
+            // the stored messages arrive only directly after the subscription
+            bridge.connectedAt -= 10_000;
+            client.published.length = 0;
+            await send('tele/garage/STATE', '{"POWER":"ON"}', true);
+            assert.deepStrictEqual(client.published, [{ topic: 'cmnd/garage/Status', payload: '6' }]);
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}', true);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive'].val, true);
+
+            await bridge.destroy();
+        });
+
+        it('does not take the last will "Offline" as sent by the device', async () => {
+            const { adapter, bridge, send } = setup();
+            createKnownDevice(adapter, 'DVES_1');
+
+            // the device has lost its power shortly before, so the broker notices it only after the start
+            await send('tele/garage/LWT', 'Online', true);
+            await send('tele/garage/LWT', 'Offline');
+            await bridge.fallbackToTopicPrefix('garage');
+            await delay(50);
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1']);
+
+            await bridge.destroy();
+        });
+
+        it('does not create a removed device if its stored messages are deleted at the broker', async () => {
+            const { adapter, bridge, client, send } = setup();
+
+            await send('tele/old/LWT', 'Offline', true);
+            await send('stat/old/POWER', 'ON', true);
+            client.published.length = 0;
+            // the broker passes on the deletion without the retain flag
+            await send('tele/old/LWT', '');
+            await send('stat/old/POWER', '');
+            assert.deepStrictEqual(client.published, []);
+            await bridge.fallbackToTopicPrefix('old');
+            await delay(50);
+            assert.deepStrictEqual(getChannels(adapter), []);
+
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            await send('tele/garage/LWT', 'Offline');
+            await send('tele/garage/LWT', '');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive'].val, false, 'a known device stays offline');
+
+            await bridge.destroy();
+        });
+
+        it('ignores the commands of other clients to a group topic', async () => {
+            const { adapter, bridge, client, send } = setup({ externalBrokerTopics: '#' });
+
+            await send('cmnd/tasmotas/POWER', 'ON');
+            assert.deepStrictEqual(client.published, [], 'the whole group would answer');
+            assert.deepStrictEqual(bridge.pendingMessages, {});
+            await bridge.fallbackToTopicPrefix('tasmotas');
+            assert.deepStrictEqual(getChannels(adapter), []);
+
+            await bridge.destroy();
+        });
+
+        it('still creates a battery device which sends its values, but does not answer', async () => {
+            const { adapter, bridge, send } = setup();
+
+            await send('tele/sensor/LWT', 'Online');
+            await send('tele/sensor/SENSOR', '{"AM2301":{"Temperature":21.5}}');
+            await send('tele/sensor/LWT', 'Offline');
+            await bridge.fallbackToTopicPrefix('sensor');
+            await delay(50);
+            assert.strictEqual(adapter.states['sonoff.0.sensor.AM2301_Temperature']?.val, 21.5);
+            assert.strictEqual(adapter.states['sonoff.0.sensor.alive']?.val, false);
+            assert.strictEqual(adapter.states['sonoff.0.sensor.unreach']?.val, true, 'the device sleeps again');
+
+            await bridge.destroy();
+        });
+
+        it('uses the existing objects of a device which is named by its topic', async () => {
+            const { adapter, bridge, send } = setup();
+            createKnownDevice(adapter, 'garage');
+
+            await send('tele/garage/LWT', 'Offline', true);
+            await send('stat/garage/POWER', 'ON', true);
+            await bridge.fallbackToTopicPrefix('garage');
+            await delay(50);
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.garage']);
+            assert.strictEqual(adapter.states['sonoff.0.garage.POWER']?.val, true);
+            assert.strictEqual(adapter.states['sonoff.0.garage.alive'].val, false);
+            assert.strictEqual(adapter.states['sonoff.0.garage.unreach'].val, true);
+
+            await bridge.destroy();
+        });
+
+        it('uses the existing objects of a device which is named by its hostname', async () => {
+            const { adapter, bridge, send } = setup();
+            createKnownDevice(adapter, 'tasmota-1');
+
+            await send('tele/garage/LWT', 'Offline', true);
+            await send('tele/garage/STATE', '{"POWER":"ON","Hostname":"tasmota-1"}', true);
+            await bridge.fallbackToTopicPrefix('garage');
+            await delay(50);
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.tasmota-1']);
+            assert.strictEqual(adapter.states['sonoff.0.tasmota-1.POWER']?.val, true);
+            assert.strictEqual(adapter.states['sonoff.0.tasmota-1.alive'].val, false);
+
+            await bridge.destroy();
+        });
+
+        it('does not ask a device for its name after a restart, if the name is known', async () => {
+            const { bridge, client, send } = setup();
+
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            client.published.length = 0;
+            await send('tele/garage/INFO1', '{"Info1":{"Module":"Sonoff Basic","Version":"15.0.1"}}');
+            assert.deepStrictEqual(
+                client.published.map(p => p.payload),
+                ['5', '2'],
+            );
+
+            await bridge.destroy();
+        });
+
+        it('takes over a command as confirmed when the device is renamed, so it is not sent later', async () => {
+            const { adapter, bridge, client, send } = setup();
+            await send('tele/garage/STATE', '{"POWER":"ON"}');
+            await bridge.fallbackToTopicPrefix('garage');
+            await delay(50);
+            await send('tele/garage/LWT', 'Offline');
+
+            client.emit('close');
+            await bridge.queue;
+            await adapter.setForeignStateAsync('sonoff.0.garage.POWER', false, false);
+            client.emit('connect');
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1']);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.POWER'].val, false);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.POWER'].ack, true);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.alive'].val, true, 'the device has answered');
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.unreach'].val, false);
+
+            await bridge.destroy();
+        });
+
+        it('keeps the name which the user has given to a device with a preliminary name', async () => {
+            const { adapter, bridge, send } = setup();
+            await send('tele/garage/STATE', '{"POWER":"ON"}');
+            await bridge.fallbackToTopicPrefix('garage');
+            await delay(50);
+            Object.assign(adapter.objects['sonoff.0.garage'].common, { name: 'Garage lamp', color: '#ff0000' });
+            adapter.objects['sonoff.0.garage.POWER'].common.name = 'My light';
+
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+            await delay(50);
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1']);
+            const { common } = adapter.objects['sonoff.0.DVES_1'];
+            assert.strictEqual(common.name, 'Garage lamp');
+            assert.strictEqual(common.color, '#ff0000');
+            assert.strictEqual(common.statusStates.onlineId, 'sonoff.0.DVES_1.alive');
+            assert.strictEqual(adapter.objects['sonoff.0.DVES_1.POWER'].common.name, 'My light');
+
+            // only the icon is changed: the name follows the device
+            await send('tele/lamp/STATE', '{"POWER":"ON"}');
+            await bridge.fallbackToTopicPrefix('lamp');
+            await delay(50);
+            adapter.objects['sonoff.0.lamp'].common.icon = 'lamp.svg';
+            await send('stat/lamp/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_2"}}');
+            await delay(50);
+            assert.strictEqual(adapter.objects['sonoff.0.lamp'], undefined);
+            assert.strictEqual(adapter.objects['sonoff.0.DVES_2'].common.name, 'DVES_2');
+            assert.strictEqual(adapter.objects['sonoff.0.DVES_2'].common.icon, 'lamp.svg');
+
+            await bridge.destroy();
+        });
+
+        it('moves a device with a preliminary name into its existing objects without changing them', async () => {
+            const { adapter, bridge, client, send } = setup();
+            createKnownDevice(adapter, 'DVES_1');
+
+            // created by the older version with the topic as name
+            await send('tele/garage/STATE', '{"POWER":"ON"}');
+            await bridge.fallbackToTopicPrefix('garage');
+            await delay(50);
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1', 'sonoff.0.garage']);
+
+            // the device is restarted, so it is asked for its MQTT client ID again
+            client.published.length = 0;
+            await send('tele/garage/INFO1', '{"Info1":{"Module":"Sonoff Basic","Version":"15.0.1"}}');
+            assert.ok(client.published.find(p => p.topic === 'cmnd/garage/Status' && p.payload === '6'));
+            await send('stat/garage/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_1"}}');
+
+            assert.deepStrictEqual(getChannels(adapter), ['sonoff.0.DVES_1']);
+            assert.strictEqual(adapter.states['sonoff.0.DVES_1.POWER']?.val, true, 'the value must be taken over');
+            for (const suffix of ['', '.alive', '.unreach', '.Backlog', '.POWER']) {
+                assert.strictEqual(
+                    adapter.objects[`sonoff.0.DVES_1${suffix}`].common.name,
+                    `My ${suffix || 'device'}`,
+                    'the name of the user must be kept',
+                );
+            }
+
+            await bridge.destroy();
+        });
     });
 
     // https://github.com/ioBroker/ioBroker.sonoff/issues/586

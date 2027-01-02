@@ -915,8 +915,8 @@ class MQTTBase {
             native: {},
             type: 'state',
         };
-        // the device is connected or sends right now, so it is reachable
-        this.tasks.push({ id: unreachObj._id, data: unreachObj, setState: true, setValue: false });
+        // normally the device is connected or sends right now, so it is reachable
+        this.tasks.push({ id: unreachObj._id, data: unreachObj, setState: true, setValue: !this.isReachable(client) });
         // Any Tasmota command, also the ones without own data point, e.g. "POWER1 TOGGLE" (#277)
         const backlogObj = {
             _id: `${id}.${exports.BACKLOG}`,
@@ -1365,6 +1365,10 @@ class MQTTBase {
             }
         }
     }
+    /** A device which sends is reachable. The bridge also receives stored messages of devices which are offline */
+    isReachable(_client, _packet) {
+        return true;
+    }
     async receivedTopic(packet, client) {
         if (!packet) {
             this.adapter.log.warn(`Empty packet received: ${JSON.stringify(packet)}`);
@@ -1376,12 +1380,15 @@ class MQTTBase {
         if (packet.topic.endsWith('/LWT')) {
             const lwt = packet.payload.toString('utf8').trim().toLowerCase();
             this.adapter.log.debug(`Client [${client.id}] received: ${packet.topic} = ${lwt}`);
-            await this.updateAlive(client, lwt !== 'offline');
+            // empty: the stored message was deleted at the broker, this tells nothing about the device
+            if (lwt) {
+                await this.updateAlive(client, lwt !== 'offline');
+            }
             return;
         }
         // The last will of a closed connection with another topic than LWT, e.g. "<device>/connected" of OpenBeken, is
         // not a sign of life
-        if (!client._closing) {
+        if (!client._closing && this.isReachable(client, packet)) {
             await this.updateAlive(client, true);
         }
         // All messages wait till the setting is read, else the ones which do not need it would overtake the others

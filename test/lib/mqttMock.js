@@ -15,6 +15,12 @@ class FakeMqttClient extends EventEmitter {
         super();
         this.published = [];
         this.subscriptions = [];
+        // messages with QoS 1 or 2 which are not confirmed by the broker
+        this.outgoing = {};
+        // like the real client: set before the event "connect" and before the listeners of the adapter to "close"
+        this.connected = false;
+        this.on('connect', () => (this.connected = true));
+        this.on('close', () => (this.connected = false));
     }
 
     subscribe(topics, options, cb) {
@@ -30,6 +36,11 @@ class FakeMqttClient extends EventEmitter {
             packet.retain = true;
         }
         this.published.push(packet);
+    }
+
+    removeOutgoingMessage(messageId) {
+        delete this.outgoing[messageId];
+        return this;
     }
 
     end(force, options, cb) {
@@ -183,8 +194,9 @@ function setup(configOverrides) {
     const client = currentClient;
     client.emit('connect');
 
-    const send = async (topic, payload) => {
-        client.emit('message', topic, Buffer.from(payload), { qos: 0, retain: false });
+    // "retain": the broker had stored the message and sends it because of the subscription
+    const send = async (topic, payload, retain = false) => {
+        client.emit('message', topic, Buffer.from(payload), { qos: 0, retain });
         // wait till the message and all resulting object/state tasks are processed
         await bridge.queue;
         await delay(50);

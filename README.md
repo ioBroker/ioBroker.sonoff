@@ -115,7 +115,7 @@ The user or the password in the device is not the same as in the settings of the
 ### alive stays false
 * Built-in server: the device is not connected to this instance. Check the points above and whether MQTT is enabled in the device.
 * If you change the client name of a device, the built-in server creates a new device. The old one stays `false` and can be deleted.
-* Bridge mode: no message of the device has arrived since the start of the instance, or the broker has reported the device as `Offline`. Check **Topics to subscribe** and see [Availability](#availability).
+* Bridge mode: the connection to the external broker is lost (`info.connection` is empty), no message of the device has arrived since the start of the instance, or the broker has reported the device as `Offline`. Check **Topics to subscribe** and see [Availability](#availability).
 
 ### Old client ... sends pingreq
 The log of ioBroker shows `Old client DVES_123456 with secret ... sends pingreq. Ignore! Actual secret is ...`.
@@ -195,6 +195,8 @@ In bridge mode the adapter cannot see the MQTT CONNECT packets of the devices (M
 2. `Hostname` from `tele/<topic>/STATE`, `tele/<topic>/INFO2` or `stat/<topic>/STATUS5`, if the device does not answer the status request.
 3. The topic itself, if nothing arrives within 30 seconds (e.g. devices with custom firmware).
 
+A Tasmota device which is switched off when the adapter starts is not created with its hostname or topic, its existing objects are kept. It is asked for its name as soon as it comes online. If **Clean session** is off and the broker also stores messages with QoS 0 (most brokers do not), old messages count as sent by the device.
+
 A device is only renamed if the new name comes from the same or a better source, so the objects do not change back and forth. If a device is renamed in Tasmota, the adapter renames the corresponding ioBroker objects, but references in other adapters (history, VIS, ...) must be adjusted manually.
 
 Because the external broker keeps running while the adapter restarts, the devices do not repeat their boot messages. To fill `INFO.Hostname`, `INFO.IPAddress` and `INFO.Version`, the adapter requests them (`cmnd/<topic>/Status 5` and `cmnd/<topic>/Status 2`) when a device is seen the first time. `Module` (from INFO1) cannot be requested and stays empty.
@@ -202,6 +204,8 @@ Because the external broker keeps running while the adapter restarts, the device
 ### Availability
 
 With the built-in broker the `alive` state follows the TCP connection of the device. In bridge mode the last will topic (`tele/<topic>/LWT`) is used instead: `Online` sets `alive` to true, `Offline` to false.
+
+If the connection to the external broker is lost, all devices get `alive` = false and `unreach` = true. After the reconnection they become alive again with their stored last will. Devices without a stored `LWT` message (e.g. OpenBeken) get their previous state back after 10 seconds. Commands written in the meantime are discarded and not sent later. If the network fails without closing the connection, this is noticed only after up to 1.5 times the **Keepalive** interval.
 
 ## Auto-creation of objects
 The options in **Auto creation of states** decide which telegrams create states for values the adapter does not know, see the table in [Topics](#topics). `tele/SENSOR`, `tele/STATE` and `tele/SWITCH` are on by default, this is sufficient for most users.
@@ -283,6 +287,10 @@ For other cases, compare the options:
 ### **WORK IN PROGRESS**
 * (@Apollon77) Revised all texts and the translations
 * (@Schimi1983) Fixed: with `Create object tree`, an RF bridge got states below other states, e.g. `RESULT.RfKey1.Sync` below `RESULT.RfKey1`, or the value of `RESULT.RfKey1` was not stored. New states get the ID `RESULT.RfKey1_Sync`, existing ones keep their ID until you start `Delete and recreate all states of this device` in the device manager
+* (@Schimi1983) Bridge mode, changed: commands written while the connection to the external broker is lost are discarded. Until now all of them were sent as soon as the broker was back
+* (@Schimi1983) Bridge mode: all devices get `alive` = false if the connection to the external broker is lost, and a repeated connection error is logged only once
+* (@Schimi1983) Bridge mode, fixed: the adapter did not connect again if the broker had refused the connection once, e.g. while the broker was starting
+* (@Schimi1983) Bridge mode, fixed: a Tasmota device which was switched off when the adapter started was created a second time with its topic or hostname as name (#653). If the second one has the topic as name, it is merged into the first one when the device answers. If it has the hostname as name, delete it manually
 
 ### 5.6.0 (2027-01-02)
 * (@Voodoo2man) Create missing parent folders for nested device states and the client list, also in existing installations.
