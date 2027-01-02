@@ -2,7 +2,7 @@
     "0 - At most once (recommended)": "0 - Al massimo una volta (consigliato)",
     "1 - At least once": "1 - Almeno una volta",
     "2 - Exactly once": "2 - Esattamente una volta",
-    "A connection without any data for this time is closed. Must be longer than the keepalive of the devices (Tasmota: 30 seconds, OpenBeken: 100 seconds)": "Una connessione senza dati per questo tempo viene chiusa. Deve essere più lungo del keepalive dei dispositivi (Tasmota: 30 secondi, OpenBeken: 100 secondi)",
+    "A connection without any data for this time is closed. Must be longer than the keepalive of the devices (Tasmota: 30 seconds, OpenBeken: 100 seconds)": "Una connessione senza dati per questo tempo viene chiusa. Deve essere più lunga del keepalive dei dispositivi (Tasmota: 30 secondi, OpenBeken: 100 secondi)",
     "Address of the ioBroker host on which the server listens, not the address of a device. 0.0.0.0: all IPv4 addresses": "Indirizzo dell'host ioBroker su cui il server è in ascolto, non l'indirizzo di un dispositivo. 0.0.0.0: tutti gli indirizzi IPv4",
     "Advanced MQTT settings": "Impostazioni MQTT avanzate",
     "Authentication settings": "Impostazioni di autenticazione",
