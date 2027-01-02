@@ -71,10 +71,10 @@ The settings for an external broker are described in [Bridge mode](#bridge-mode)
 | Create object tree | off | See the warning in [Create object tree](#create-object-tree) before you change it |
 | Additional topics | empty | Names of own topics which are stored too, see [Additional topics](#additional-topics) |
 | Ignore warnings about old connections | off | Hides all warnings which start with `Old client ...`, see [Old client ... sends pingreq](#old-client--sends-pingreq) |
-| Ignore 'not connected' warnings | off | Hides the message `Client "..." not connected`, which is logged if a command is written for a device that is not connected |
+| Ignore 'not connected' messages | off | Hides the message `Client "..." not connected`, which is logged if a command is written for a device that is not connected |
 | Check for firmware updates | on | Reads the latest Tasmota release once a day, see [Device manager](#device-manager) |
 | Default QoS | `0` | Keep `0` with the built-in server. `1` and `2` are only for an external broker |
-| Store clients time, Retransmit interval, Retransmit count | `1440`, `2000`, `10` | Have no effect on commands at the moment, keep the default values |
+| Storage time of client sessions, Retransmit interval, Retransmit count | `1440`, `2000`, `10` | Have no effect on commands at the moment, keep the default values |
 
 ## Topics
 The adapter knows about 380 values, e.g. `POWER1`, `Dimmer`, `Temperature` or `Voltage` ([list in the source code](https://github.com/ioBroker/ioBroker.sonoff/blob/master/src/lib/datapoints.ts)). Their states are always created with type, unit and role. The options in the last column decide whether states are created for all other values of a telegram. In bridge mode the topics must also be covered by **Topics to subscribe**.
@@ -278,6 +278,9 @@ For other cases, compare the options:
 	### **WORK IN PROGRESS**
 -->
 ## Changelog
+### **WORK IN PROGRESS**
+* (@Apollon77) Revised all texts and the translations
+
 ### 5.6.0 (2027-01-02)
 * (@Voodoo2man) Create missing parent folders for nested device states and the client list, also in existing installations.
 * (@GermanBluefox) Redundant pair of js-controller: supports the mode `warm`. The instance already runs on the second host and takes over within a few seconds, only the master has the connection to the devices or to the broker
