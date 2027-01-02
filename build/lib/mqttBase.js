@@ -155,6 +155,8 @@ class MQTTBase {
     adapter;
     cacheAddedObjects = {};
     knownParentObjects = new Set();
+    /** ID of the values of an RF group -> ID under which they are stored, see `getRfId` */
+    cachedRfIds = Object.create(null);
     cachedModeExor = {};
     cachedReadColors = {};
     cachePowerObjects = {};
@@ -700,6 +702,7 @@ class MQTTBase {
             this.cachedReadColors,
             this.cachePowerObjects,
             this.cachedCustomTypes,
+            this.cachedRfIds,
         ];
         for (const id of this.knownParentObjects) {
             if (id === deviceId || id.startsWith(prefix)) {
@@ -769,9 +772,27 @@ class MQTTBase {
         }
         this.repeatedWarnings[key] = { lastWarning: now, attempts: 0 };
     }
+    /**
+     * With "Create object tree" the values of a group are stored below the name of the group. But the RF bridge also
+     * sends a plain value with the same name: {"RfKey1":{"Sync":14700,...}} and {"RfKey1":"Learned sent"}, {"RfRaw":
+     * {"Data":"AA B1 ..."}} and {"RfRaw":"ON"}. A state must not have children, so the values of these groups are stored
+     * beside it, like without the option: "RESULT.RfKey1_Sync". Existing states keep their ID.
+     *
+     * @param id ID of a state, e.g. "sonoff.0.DVES_123456.RESULT.RfKey1.Sync"
+     */
+    async getRfId(id) {
+        const match = id.match(/^(.+\.RESULT\.Rf(?:Key\d+|Raw))\.([^.]+)$/);
+        if (!match) {
+            return id;
+        }
+        this.cachedRfIds[id] ||= (await this.adapter.getForeignObjectAsync(id)) ? id : `${match[1]}_${match[2]}`;
+        return this.cachedRfIds[id];
+    }
     async processTask(task) {
         this.adapter.log.debug(`process task: ${JSON.stringify(task)}`);
         if (task.data.type === 'state') {
+            task.id = await this.getRfId(task.id);
+            task.data._id = task.id;
             const root = `${this.adapter.namespace}.${this.getChannelId(task.id)}`;
             try {
                 await (0, objectHierarchy_1.ensureParentFolders)(this.adapter, root, task.id, this.knownParentObjects);

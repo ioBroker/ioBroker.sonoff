@@ -1343,6 +1343,19 @@ class SonoffDeviceManagement extends dm_utils_1.DeviceManagement {
                 this.adapter.log.warn(`Cannot remove data point ${stateId}: ${error}`);
             }
         }
+        // The folder of an RF key would block the plain value with the same ID, see `getRfId` in `mqttBase.ts`
+        try {
+            const folders = await this.adapter.getForeignObjectsAsync(`${prefix}RESULT.Rf*`, 'folder');
+            const states = Object.keys(await this.adapter.getForeignObjectsAsync(`${prefix}RESULT.Rf*`, 'state'));
+            for (const folderId in folders) {
+                if (/\.Rf(Key\d+|Raw)$/.test(folderId) && !states.some(stateId => stateId.startsWith(`${folderId}.`))) {
+                    await this.adapter.delForeignObjectAsync(folderId);
+                }
+            }
+        }
+        catch (error) {
+            this.adapter.log.warn(`Cannot remove the folders of ${id}: ${error}`);
+        }
         // The server/bridge remembers which objects it has already created and would not create them a
         // second time within this adapter run, so the deleted data points have to be forgotten there
         // too - otherwise they only come back after a restart of the adapter

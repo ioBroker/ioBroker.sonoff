@@ -274,6 +274,44 @@ describe('Device manager', function () {
         await bridge.destroy();
     });
 
+    // The folder of a group must not stay, else the plain value with the same name cannot be stored
+    it('deletes the folder of an RF key too, so its states get their current IDs', async () => {
+        const key = `${DEVICE}.RESULT.RfKey1`;
+        const group = ['stat/kitchen/RESULT', '{"RfKey1":{"Sync":14700,"Low":460,"High":1390,"Data":"D0E014"}}'];
+        const value = ['stat/kitchen/RESULT', '{"RfKey1":"Learned sent"}'];
+        const { adapter, bridge, send } = setup({ OBJ_TREE: true });
+        for (const id of [`${DEVICE}.RESULT`, key]) {
+            adapter.objects[id] = { _id: id, type: 'folder', common: { name: '' }, native: {} };
+        }
+        for (const name of ['Sync', 'Low', 'High', 'Data']) {
+            const id = `${key}.${name}`;
+            const type = name === 'Data' ? 'string' : 'number';
+            adapter.objects[id] = { _id: id, type: 'state', common: { name, type, role: 'state' }, native: {} };
+        }
+        await send('stat/kitchen/STATUS6', '{"StatusMQT":{"MqttClient":"DVES_123456"}}');
+        await send(...group);
+        await send(...value);
+        assert.strictEqual(adapter.states[key], undefined, 'the ID is used by the folder');
+
+        const dm = new SonoffDeviceManagement(adapter);
+        await dm.loadDevices({ addDevice: () => {}, setTotalDevices: () => {} });
+        await dm.handleRecreateDevice(DEVICE, {});
+        assert.deepStrictEqual(
+            Object.keys(adapter.objects).filter(id => adapter.objects[id].type === 'folder'),
+            [`${DEVICE}.RESULT`],
+        );
+
+        await send(...group);
+        await send(...value);
+        assert.strictEqual(adapter.objects[`${DEVICE}.RESULT`]?.type, 'folder');
+        assert.strictEqual(adapter.objects[key]?.type, 'state');
+        assert.strictEqual(adapter.states[key]?.val, 'Learned sent');
+        assert.strictEqual(adapter.states[`${key}_Sync`]?.val, 14700);
+        assert.ok(!Object.keys(adapter.objects).some(id => id.startsWith(`${key}.`)));
+
+        await bridge.destroy();
+    });
+
     // A data point without "common" can be left behind by a much older adapter version or a manual
     // edit. It must not take down the whole device list - only the device manager entry is affected.
     it('still lists devices when one data point object has no "common"', async () => {
