@@ -1,4 +1,13 @@
 # Older changes
+## 5.5.0 (2026-12-19)
+* (@GermanBluefox) Decimal `Color` values (OpenBeken, Tasmota SetOption17) are accepted; `Hue`/`Saturation` are sent as `HSBColor1`/`HSBColor2` and do not change the brightness anymore (#649)
+* (@GermanBluefox) Fixed OpenBeken: writing led_* states now sends cmnd/<device>/led_xxx instead of setting channel 0 (#648)
+* (@GermanBluefox) Fixed: commands of OpenBeken devices without mapping were sent to `cmnd/connected/...` instead of `cmnd/<device>/...` (#647)
+* (@Gaspode69) Prevented overlapping client-list updates from reporting connected devices as unreachable after many devices reconnect at once
+* (@GermanBluefox) Every state the type-detector does not use for a device (e.g. `alive`, `Backlog`, `Wifi_SSId`, `INFO.*`, `info.connection`) gets `common.expert`, so admin shows it only in expert mode. The states of existing installations are updated at start, new and changed ones as they come
+* (@GermanBluefox) Added state `unreach` to every device, the inverse of `alive`, so that visualizations and voice assistants show when a device is not reachable
+* (@GermanBluefox) Bridge mode: devices are no longer renamed by hostname after restart or by stat/RESULT (#653)
+
 ## 5.4.0 (2026-11-10)
 * (@GermanBluefox) The built-in MQTT server supports encrypted connections (MQTTS) with the certificates of ioBroker, new option "Secure (MQTTS)". The search for devices enables TLS on the devices then (#529)
 
